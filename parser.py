@@ -2,7 +2,9 @@ from config import STATUS_LOW_MAX, STATUS_MEDIUM_MAX
 
 
 def calculate_status(total: float) -> str:
-    if total <= STATUS_LOW_MAX:
+    if total == 0:
+        return "None"
+    elif total <= STATUS_LOW_MAX:
         return "Low"
     elif total <= STATUS_MEDIUM_MAX:
         return "Medium"
@@ -12,7 +14,10 @@ def calculate_status(total: float) -> str:
 
 def fmt_rm(val) -> str:
     try:
-        return f"RM {float(val):.2f}"
+        f = float(val)
+        if f == 0:
+            return "RM 0.00"
+        return f"RM {f:.2f}"
     except (TypeError, ValueError):
         return "—"
 
@@ -22,77 +27,117 @@ def fmt_field(name: str) -> str:
         "breakfast": "Breakfast",
         "lunch": "Lunch",
         "dinner": "Dinner",
-        "other_amount": "Other",
         "other": "Other",
         "remarks": "Remarks",
         "status": "Status"
-    }.get(name, name.capitalize())
+    }.get(name, name.capitalize() if name else "Unknown")
 
 
-def format_confirmation(parsed: dict, existing: dict, conflicts: list, target_date: str, resolved: dict = None) -> str:
-    """Format the pre-save confirmation message."""
+def date_label(target_date: str) -> str:
     from datetime import datetime, timedelta
     today = datetime.now().strftime("%Y-%m-%d")
     yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
     tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-
     if target_date == today:
-        date_label = "Today"
+        return "Today"
     elif target_date == yesterday:
-        date_label = "Yesterday"
+        return "Yesterday"
     elif target_date == tomorrow:
-        date_label = "Tomorrow"
-    else:
-        date_label = target_date
+        return "Tomorrow"
+    return target_date
 
+
+def format_confirmation(parsed: dict, existing: dict, conflicts: list, target_date: str, resolved: dict = None) -> str:
     resolved = resolved or {}
-    others = parsed.get("others") or []
-    others_total = sum(float(o["amount"]) for o in others)
 
     def preview(field):
         new_val = parsed.get(field)
         old_val = existing.get(field)
         resolution = resolved.get(field)
+        try:
+            old_f = float(old_val) if old_val and str(old_val).strip() not in ("", "0") else None
+        except (ValueError, TypeError):
+            old_f = None
 
-        if new_val is not None and old_val and str(old_val).strip():
+        if new_val is not None and old_f is not None:
             if resolution == "add":
-                return fmt_rm(float(old_val) + float(new_val))
+                return fmt_rm(old_f + float(new_val))
             elif resolution == "keep":
-                return fmt_rm(old_val)
-            else:  # replace or no conflict
+                return fmt_rm(old_f)
+            else:
                 return fmt_rm(new_val)
         elif new_val is not None:
             return fmt_rm(new_val)
-        elif old_val:
-            return fmt_rm(old_val)
+        elif old_f is not None:
+            return fmt_rm(old_f)
         return "—"
 
+    def get_final(field):
+        new_val = parsed.get(field)
+        old_val = existing.get(field)
+        resolution = resolved.get(field)
+        try:
+            old_f = float(old_val) if old_val and str(old_val).strip() not in ("", "0") else None
+        except (ValueError, TypeError):
+            old_f = None
+
+        if new_val is not None and old_f is not None:
+            if resolution == "add":
+                return old_f + float(new_val)
+            elif resolution == "keep":
+                return old_f
+            else:
+                return float(new_val)
+        elif new_val is not None:
+            return float(new_val)
+        elif old_f is not None:
+            return old_f
+        return 0.0
+
+    breakfast = get_final("breakfast")
+    lunch = get_final("lunch")
+    dinner = get_final("dinner")
+    other = get_final("other")
+    total = breakfast + lunch + dinner + other
+    status = calculate_status(total)
+
+    # Build remarks preview
+    new_remarks = parsed.get("remarks")
+    old_remarks = existing.get("remarks", "")
+    if new_remarks and old_remarks and old_remarks.strip():
+        remarks_preview = old_remarks.strip() + ", " + new_remarks
+    elif new_remarks:
+        remarks_preview = new_remarks
+    else:
+        remarks_preview = old_remarks or ""
+
     lines = [
-        f"📋 *Expense Summary — {date_label}*",
+        f"📋 *Expense Summary — {date_label(target_date)}*",
         "",
         f"🌅 Breakfast:  {preview('breakfast')}",
         f"☀️  Lunch:      {preview('lunch')}",
         f"🌙 Dinner:     {preview('dinner')}",
+        f"🧾 Other:      {preview('other')}",
+        "",
+        f"💰 *Total:     {fmt_rm(total)}*",
+        f"📊 Status:    {status}",
     ]
 
-    if others:
-        parts = [f"{o['description']} ({fmt_rm(o['amount'])})" for o in others]
-        lines.append(f"🧾 Other:      {', '.join(parts)}")
-    elif existing.get("other_amount"):
-        lines.append(f"🧾 Other:      {fmt_rm(existing['other_amount'])}")
-
-    if parsed.get("remarks"):
-        lines.append(f"📝 Remarks:   {parsed['remarks']}")
+    if remarks_preview:
+        lines.append(f"📝 Remarks:   {remarks_preview}")
 
     lines += ["", "✅ Save this entry?"]
     return "\n".join(lines)
 
+
 def format_conflict(conflict: dict) -> str:
-    """Format a single conflict prompt with 3 options."""
     field = fmt_field(conflict["field"])
     old = fmt_rm(conflict["old_value"])
     new = fmt_rm(conflict["new_value"])
-    combined = fmt_rm(float(conflict["old_value"]) + float(conflict["new_value"]))
+    try:
+        combined = fmt_rm(float(conflict["old_value"]) + float(conflict["new_value"]))
+    except (ValueError, TypeError):
+        combined = "—"
 
     return (
         f"⚠️ *Conflict — {field}*\n\n"
@@ -104,39 +149,28 @@ def format_conflict(conflict: dict) -> str:
 
 
 def format_query_reply(existing: dict, target_date: str) -> str:
-    """Format a spending summary reply for query intent."""
-    from datetime import datetime
-    today = datetime.now().strftime("%Y-%m-%d")
-    date_label = "Today" if target_date == today else target_date
-
-    breakfast = existing.get("breakfast")
-    lunch = existing.get("lunch")
-    dinner = existing.get("dinner")
-    other = existing.get("other_amount")
-    other_desc = existing.get("other_description", "")
+    breakfast = existing.get("breakfast", "")
+    lunch = existing.get("lunch", "")
+    dinner = existing.get("dinner", "")
+    other = existing.get("other", "")
     remarks = existing.get("remarks", "")
     status = existing.get("status", "")
 
-    total = sum([
-        float(breakfast) if breakfast else 0,
-        float(lunch) if lunch else 0,
-        float(dinner) if dinner else 0,
-        float(other) if other else 0,
-    ])
+    def safe_float(v):
+        try:
+            return float(v)
+        except (ValueError, TypeError):
+            return 0.0
+
+    total = safe_float(breakfast) + safe_float(lunch) + safe_float(dinner) + safe_float(other)
 
     lines = [
-        f"📊 *Spending Summary — {date_label}*",
+        f"📊 *Spending Summary — {date_label(target_date)}*",
         "",
-        f"🌅 Breakfast:  {fmt_rm(breakfast)}",
-        f"☀️  Lunch:      {fmt_rm(lunch)}",
-        f"🌙 Dinner:     {fmt_rm(dinner)}",
-    ]
-
-    if other:
-        desc = f" ({other_desc})" if other_desc else ""
-        lines.append(f"🧾 Other:      {fmt_rm(other)}{desc}")
-
-    lines += [
+        f"🌅 Breakfast:  {fmt_rm(breakfast) if breakfast else '—'}",
+        f"☀️  Lunch:      {fmt_rm(lunch) if lunch else '—'}",
+        f"🌙 Dinner:     {fmt_rm(dinner) if dinner else '—'}",
+        f"🧾 Other:      {fmt_rm(other) if other else '—'}",
         "",
         f"💰 *Total:     {fmt_rm(total)}*",
         f"📊 Status:    {status or calculate_status(total)}",
@@ -149,37 +183,23 @@ def format_query_reply(existing: dict, target_date: str) -> str:
 
 
 def format_delete_confirmation(parsed: dict, existing: dict, target_date: str) -> str:
-    """Format delete confirmation message."""
-    from datetime import datetime, timedelta
-    today = datetime.now().strftime("%Y-%m-%d")
-    yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-
-    if target_date == today:
-        date_label = "Today"
-    elif target_date == yesterday:
-        date_label = "Yesterday"
-    elif target_date == tomorrow:
-        date_label = "Tomorrow"
-    else:
-        date_label = target_date
-
     scope = parsed.get("delete_scope")
     field = parsed.get("edit_field")
 
     if scope == "row" or not field:
         return (
-            f"🗑️ *Delete entire day — {date_label}*\n\n"
+            f"🗑️ *Delete entire day — {date_label(target_date)}*\n\n"
             f"This will clear all expenses for this day.\n"
             f"Are you sure?"
         )
     else:
-        current_val = existing.get(field) or existing.get(f"{field}_amount")
+        current_val = existing.get(field, "")
         return (
-            f"🗑️ *Delete {fmt_field(field)} — {date_label}*\n\n"
+            f"🗑️ *Delete {fmt_field(field)} — {date_label(target_date)}*\n\n"
             f"Current value: {fmt_rm(current_val)}\n\n"
             f"Are you sure?"
         )
+
 
 def format_nothing_found() -> str:
     return (
@@ -187,14 +207,16 @@ def format_nothing_found() -> str:
         "Try something like:\n"
         "• `lunch 12, dinner mamak 15`\n"
         "• `吃了麦当劳 23块`\n"
-        "• `tapao nasi lemak 6.50 for breakfast`\n"
+        "• `grab 12, gym 108`\n"
         "• `how much did I spend today?`\n"
         "• `delete my lunch today`"
     )
 
 
 def has_any_expense(parsed: dict) -> bool:
-    if parsed.get("breakfast") or parsed.get("lunch") or parsed.get("dinner"):
-        return True
-    others = parsed.get("others") or []
-    return len(others) > 0
+    return any([
+        parsed.get("breakfast"),
+        parsed.get("lunch"),
+        parsed.get("dinner"),
+        parsed.get("other"),
+    ])

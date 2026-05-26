@@ -9,15 +9,15 @@ ADMIN_TELEGRAM_ID = int(os.getenv("ADMIN_TELEGRAM_ID"))
 GDRIVE_FOLDER_ID = os.getenv("GDRIVE_FOLDER_ID")
 OWNER_EMAIL = os.getenv("OWNER_EMAIL")
 
-
 SERVICE_ACCOUNT_FILE = "service_account.json"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-LLM_MODEL = "deepseek/deepseek-chat-v3-0324"
+LLM_MODEL = "google/gemini-2.5-flash-lite"
 
 # Bot settings
 SPREADSHEET_TITLE_PREFIX = "Expense Tracker"
 
 # Status thresholds (based on daily total in RM)
-STATUS_LOW_MAX = 100       # <= 100 → Low
+STATUS_NONE_MAX = 0        # = 0 → None
+STATUS_LOW_MAX = 100       # 0.01–100 → Low
 STATUS_MEDIUM_MAX = 300    # 101–300 → Medium
                            # > 300 → High

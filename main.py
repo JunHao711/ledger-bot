@@ -8,13 +8,14 @@ from users import (
     is_approved, is_pending, add_pending_user,
     approve_user, reject_user, get_user, get_all_users, set_user_sheet
 )
-from sheets import get_row_data, detect_conflicts, save_expense, delete_field, delete_row_data
+from sheets import get_row_data, detect_conflicts, save_expense, delete_field, delete_row_data, create_user_sheet
 from llm import parse_expense
 from parser import (
     format_confirmation, format_conflict, format_query_reply,
     format_delete_confirmation, format_nothing_found, has_any_expense,
     fmt_field
 )
+import asyncio
 
 # ── Session store ─────────────────────────────────────────────────────────────
 # { telegram_id: { "parsed", "sheet_id", "target_date", "existing", "conflicts", "resolved" } }
@@ -272,9 +273,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
     telegram_id = query.from_user.id
     data = query.data
+
+    # Immediately show toast + disable buttons by editing message
+    # This prevents double-clicks and gives instant feedback
+    if data == "save_confirm":
+        await query.answer("⏳ Saving...")
+        await query.edit_message_reply_markup(reply_markup=None)
+    elif data == "delete_confirm":
+        await query.answer("⏳ Deleting...")
+        await query.edit_message_reply_markup(reply_markup=None)
+    elif data.startswith("conflict_"):
+        await query.answer("✅ Got it")
+    elif data == "save_cancel" or data == "delete_cancel":
+        await query.answer("Cancelled")
+    else:
+        await query.answer()
 
     if data == "guide_menu":
         await query.edit_message_text(
@@ -300,17 +315,17 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── DELETE callbacks ──
     if data == "delete_confirm":
-        parsed = session["parsed"]
+        session_data = sessions.pop(telegram_id)
+        parsed = session_data["parsed"]
         scope = parsed.get("delete_scope")
         field = parsed.get("edit_field")
-        target_date = session["target_date"]
-        sheet_id = session["sheet_id"]
+        target_date = session_data["target_date"]
+        sheet_id = session_data["sheet_id"]
 
         from datetime import datetime, timedelta
         today = datetime.now().strftime("%Y-%m-%d")
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-
         if target_date == today:
             date_label = "Today"
         elif target_date == yesterday:
@@ -320,14 +335,31 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             date_label = target_date
 
+        # Instant confirmation
         if scope == "row" or not field:
-            delete_row_data(sheet_id, target_date)
-            await query.edit_message_text(f"🗑️ Deleted all expenses for {date_label}.")
+            await query.edit_message_text(f"🗑️ *Deleting all expenses for {date_label}...*", parse_mode="Markdown")
         else:
-            delete_field(sheet_id, target_date, field)
-            await query.edit_message_text(f"🗑️ Deleted {fmt_field(field)} for {date_label}.")
+            await query.edit_message_text(f"🗑️ *Deleting {fmt_field(field)} for {date_label}...*", parse_mode="Markdown")
 
-        sessions.pop(telegram_id)
+        # Delete in background
+        async def delete_in_background():
+            try:
+                if scope == "row" or not field:
+                    delete_row_data(sheet_id, target_date)
+                    await query.edit_message_text(f"🗑️ *Deleted all expenses for {date_label}.*", parse_mode="Markdown")
+                else:
+                    delete_field(sheet_id, target_date, field)
+                    await query.edit_message_text(f"🗑️ *Deleted {fmt_field(field)} for {date_label}.*", parse_mode="Markdown")
+            except Exception as e:
+                print(f"Background delete error: {e}")
+                await context.bot.send_message(
+                    chat_id=telegram_id,
+                    text="⚠️ *Delete failed* — please try again.",
+                    parse_mode="Markdown"
+                )
+
+        import asyncio
+        asyncio.create_task(delete_in_background())
         return
 
     if data == "delete_cancel":
@@ -381,14 +413,36 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── SAVE callbacks ──
     if data == "save_confirm":
-        save_expense(
-            session["sheet_id"],
-            session["parsed"],
-            session["target_date"],
-            session.get("resolved", {})
+        # Instantly confirm to user
+        await query.edit_message_text(
+            "✅ *Saved!* Writing to your Google Sheet...",
+            parse_mode="Markdown"
         )
-        await query.edit_message_text("✅ Saved to your Google Sheet!")
-        sessions.pop(telegram_id)
+        session_data = sessions.pop(telegram_id)
+
+        # Write to sheet in background
+        async def write_in_background():
+            try:
+                save_expense(
+                    session_data["sheet_id"],
+                    session_data["parsed"],
+                    session_data["target_date"],
+                    session_data.get("resolved", {})
+                )
+                await query.edit_message_text("✅ *Saved to your Google Sheet!*", parse_mode="Markdown")
+            except Exception as e:
+                print(f"Background save error: {e}")
+                await context.bot.send_message(
+                    chat_id=telegram_id,
+                    text=(
+                        "⚠️ *Save failed* — your entry was not recorded.\n\n"
+                        "Please try sending your expense again."
+                    ),
+                    parse_mode="Markdown"
+                )
+
+        import asyncio
+        asyncio.create_task(write_in_background())
         return
 
     if data == "save_cancel":

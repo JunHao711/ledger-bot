@@ -1,104 +1,255 @@
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
-from config import SERVICE_ACCOUNT_FILE, SPREADSHEET_TITLE_PREFIX, GDRIVE_FOLDER_ID, OWNER_EMAIL
+from config import SERVICE_ACCOUNT_FILE, SPREADSHEET_TITLE_PREFIX, OWNER_EMAIL
 from datetime import datetime, timedelta
+import calendar
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive"
 ]
 
-# Column mapping
 COL_MAP = {
-    "breakfast": "C",
-    "lunch": "D",
-    "dinner": "E",
-    "other_amount": "F",
-    "other_description": "G",
-    "status": "H",
-    "remarks": "I"
+    "breakfast": "B",
+    "lunch": "C",
+    "dinner": "D",
+    "other": "E",
+    "total": "F",
+    "remarks": "G",
+    "status": "H"
 }
-KEYS = ["date", "day", "breakfast", "lunch", "dinner", "other_amount", "other_description", "status", "remarks"]
+KEYS = ["date", "breakfast", "lunch", "dinner", "other", "total", "remarks", "status"]
+
+STATUS_COLORS = {
+    "None":   {"red": 0.85, "green": 0.85, "blue": 0.85},
+    "Low":    {"red": 0.72, "green": 0.88, "blue": 0.72},
+    "Medium": {"red": 1.0,  "green": 0.95, "blue": 0.60},
+    "High":   {"red": 0.95, "green": 0.60, "blue": 0.60},
+}
+
+# Module-level caches
+_services_cache = None
+_meta_cache = {}       # { spreadsheet_id: { tab_name: sheet_id } }
+_col_a_cache = {}      # { "spreadsheet_id:tab_name": [values] }
+
+
+def safe_float(val) -> float:
+    """Convert value to float, handling RM-formatted strings."""
+    if val is None:
+        return 0.0
+    try:
+        return float(str(val).replace("RM", "").replace(",", "").strip())
+    except (ValueError, TypeError):
+        return 0.0
 
 
 def get_services():
-    creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
-    sheets = build("sheets", "v4", credentials=creds)
-    drive = build("drive", "v3", credentials=creds)
-    return sheets, drive
+    global _services_cache
+    if _services_cache is None:
+        creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+        sheets = build("sheets", "v4", credentials=creds)
+        drive = build("drive", "v3", credentials=creds)
+        _services_cache = (sheets, drive)
+    return _services_cache
 
 
-def create_user_sheet(full_name: str) -> str:
-    sheets, drive = get_services()
-    title = f"{SPREADSHEET_TITLE_PREFIX} - {full_name}"
+def get_month_tab_name(date_str: str) -> str:
+    return datetime.strptime(date_str, "%Y-%m-%d").strftime("%b %Y")
 
-    spreadsheet = sheets.spreadsheets().create(
-        body={
-            "properties": {"title": title},
-            "sheets": [{"properties": {"title": "Expenses"}}]
-        },
-        fields="spreadsheetId"
+
+def get_all_sheet_meta(spreadsheet_id: str, force_refresh: bool = False) -> dict:
+    """Get tab metadata, using in-memory cache."""
+    global _meta_cache
+    if spreadsheet_id in _meta_cache and not force_refresh:
+        return _meta_cache[spreadsheet_id]
+    sheets, _ = get_services()
+    meta = sheets.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
+    result = {s["properties"]["title"]: s["properties"]["sheetId"] for s in meta.get("sheets", [])}
+    _meta_cache[spreadsheet_id] = result
+    return result
+
+
+def get_all_dates_in_month(date_str: str) -> list:
+    date_obj = datetime.strptime(date_str, "%Y-%m-%d")
+    year, month = date_obj.year, date_obj.month
+    num_days = calendar.monthrange(year, month)[1]
+    return [f"{year}-{month:02d}-{day:02d}" for day in range(1, num_days + 1)]
+
+
+def create_month_tab(spreadsheet_id: str, tab_name: str, date_str: str) -> int:
+    """Create a new month tab with headers, pre-filled dates, TOTAL row, formatting."""
+    sheets, _ = get_services()
+
+    # Add sheet
+    response = sheets.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [{"addSheet": {"properties": {"title": tab_name}}}]}
     ).execute()
+    sheet_id = response["replies"][0]["addSheet"]["properties"]["sheetId"]
 
-    sheet_id = spreadsheet["spreadsheetId"]
+    # Build all rows
+    all_dates = get_all_dates_in_month(date_str)
+    num_days = len(all_dates)
 
-    headers = [["Date", "Day", "Breakfast (RM)", "Lunch (RM)", "Dinner (RM)", "Other (RM)", "Other Description", "Status", "Remarks"]]
+    rows = [["Date", "Breakfast", "Lunch", "Dinner", "Other", "Total", "Remarks", "Status"]]
+    for d in all_dates:
+        rows.append([d, "", "", "", "", "", "", ""])
+
+    total_row_num = num_days + 2
+    rows.append([
+        "TOTAL",
+        f"=SUM(B2:B{num_days + 1})",
+        f"=SUM(C2:C{num_days + 1})",
+        f"=SUM(D2:D{num_days + 1})",
+        f"=SUM(E2:E{num_days + 1})",
+        f"=SUM(F2:F{num_days + 1})",
+        "", ""
+    ])
+
+    # Write all rows in one call
     sheets.spreadsheets().values().update(
-        spreadsheetId=sheet_id,
-        range="Expenses!A1:I1",
-        valueInputOption="RAW",
-        body={"values": headers}
+        spreadsheetId=spreadsheet_id,
+        range=f"{tab_name}!A1:H{len(rows)}",
+        valueInputOption="USER_ENTERED",
+        body={"values": rows}
     ).execute()
 
-    drive.permissions().create(
-        fileId=sheet_id,
-        body={"type": "user", "role": "writer", "emailAddress": OWNER_EMAIL}
+    # All formatting in one batchUpdate
+    sheets.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [
+            # Header blue background + bold + white text
+            {
+                "repeatCell": {
+                    "range": {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 8},
+                    "cell": {
+                        "userEnteredFormat": {
+                            "backgroundColor": {"red": 0.26, "green": 0.52, "blue": 0.96},
+                            "textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}},
+                            "horizontalAlignment": "CENTER"
+                        }
+                    },
+                    "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"
+                }
+            },
+            # Bold all data rows
+            {
+                "repeatCell": {
+                    "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": num_days + 2, "startColumnIndex": 0, "endColumnIndex": 8},
+                    "cell": {"userEnteredFormat": {"textFormat": {"bold": True}}},
+                    "fields": "userEnteredFormat.textFormat.bold"
+                }
+            },
+            # RM format for data rows B-F
+            {
+                "repeatCell": {
+                    "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": num_days + 1, "startColumnIndex": 1, "endColumnIndex": 6},
+                    "cell": {"userEnteredFormat": {"numberFormat": {"type": "CURRENCY", "pattern": '"RM "#,##0.00'}}},
+                    "fields": "userEnteredFormat.numberFormat"
+                }
+            },
+            # RM format for TOTAL row B-F
+            {
+                "repeatCell": {
+                    "range": {"sheetId": sheet_id, "startRowIndex": num_days + 1, "endRowIndex": num_days + 2, "startColumnIndex": 1, "endColumnIndex": 6},
+                    "cell": {"userEnteredFormat": {"numberFormat": {"type": "CURRENCY", "pattern": '"RM "#,##0.00'}}},
+                    "fields": "userEnteredFormat.numberFormat"
+                }
+            },
+            # Freeze header row
+            {
+                "updateSheetProperties": {
+                    "properties": {"sheetId": sheet_id, "gridProperties": {"frozenRowCount": 1}},
+                    "fields": "gridProperties.frozenRowCount"
+                }
+            },
+            # Column widths
+            {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": 0, "endIndex": 1}, "properties": {"pixelSize": 105}, "fields": "pixelSize"}},
+            {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": 1, "endIndex": 5}, "properties": {"pixelSize": 90}, "fields": "pixelSize"}},
+            {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": 5, "endIndex": 6}, "properties": {"pixelSize": 80}, "fields": "pixelSize"}},
+            {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": 6, "endIndex": 7}, "properties": {"pixelSize": 200}, "fields": "pixelSize"}},
+            {"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": 7, "endIndex": 8}, "properties": {"pixelSize": 80}, "fields": "pixelSize"}},
+        ]}
     ).execute()
+
+    # Update meta cache
+    _meta_cache.setdefault(spreadsheet_id, {})[tab_name] = sheet_id
 
     return sheet_id
 
 
-def find_or_create_row(sheets_service, sheet_id: str, target_date: str) -> int:
-    """Find or create a row for the given date (YYYY-MM-DD)."""
-    try:
-        date_obj = datetime.strptime(target_date, "%Y-%m-%d")
-    except ValueError:
-        date_obj = datetime.now()
-        target_date = date_obj.strftime("%Y-%m-%d")
-
-    day_name = date_obj.strftime("%A")
-
-    result = sheets_service.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range="Expenses!A:A"
-    ).execute()
-
-    values = result.get("values", [])
-
-    for i, row in enumerate(values):
-        if row and row[0] == target_date:
-            return i + 1
-
-    # Not found — append new row
-    next_row = len(values) + 1
-    sheets_service.spreadsheets().values().update(
-        spreadsheetId=sheet_id,
-        range=f"Expenses!A{next_row}:B{next_row}",
-        valueInputOption="RAW",
-        body={"values": [[target_date, day_name]]}
-    ).execute()
-
-    return next_row
-
-
-def get_row_data(sheet_id: str, target_date: str) -> dict:
-    """Read a row for a given date. Returns dict with all fields."""
+def find_row_for_date(spreadsheet_id: str, target_date: str) -> tuple:
+    """Find row for target_date. Creates month tab if missing. Returns (tab_name, row, sheet_id)."""
     sheets, _ = get_services()
-    row = find_or_create_row(sheets, sheet_id, target_date)
+    tab_name = get_month_tab_name(target_date)
+
+    # Get tab metadata from cache
+    tab_meta = get_all_sheet_meta(spreadsheet_id)
+
+    # Create tab if missing
+    if tab_name not in tab_meta:
+        sheet_id = create_month_tab(spreadsheet_id, tab_name, target_date)
+        tab_meta[tab_name] = sheet_id
+        _meta_cache.setdefault(spreadsheet_id, {})[tab_name] = sheet_id
+        # Invalidate col_a cache for this tab
+        _col_a_cache.pop(f"{spreadsheet_id}:{tab_name}", None)
+    else:
+        sheet_id = tab_meta[tab_name]
+
+    # Read column A — use cache
+    cache_key = f"{spreadsheet_id}:{tab_name}"
+    if cache_key not in _col_a_cache:
+        result = sheets.spreadsheets().values().get(
+            spreadsheetId=spreadsheet_id,
+            range=f"{tab_name}!A:A"
+        ).execute()
+        _col_a_cache[cache_key] = result.get("values", [])
+    col_a = _col_a_cache[cache_key]
+
+    # Search for date
+    for i, row in enumerate(col_a):
+        if row and row[0] == target_date:
+            return tab_name, i + 1, sheet_id
+
+    # Fallback — date not found (manually edited sheet)
+    total_row = None
+    for i, row in enumerate(col_a):
+        if row and str(row[0]).upper() == "TOTAL":
+            total_row = i + 1
+            break
+
+    if total_row:
+        new_row = total_row
+        sheets.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"requests": [{"insertDimension": {
+                "range": {"sheetId": sheet_id, "dimension": "ROWS", "startIndex": total_row - 1, "endIndex": total_row},
+                "inheritFromBefore": True
+            }}]}
+        ).execute()
+    else:
+        new_row = len(col_a) + 1
+
+    sheets.spreadsheets().values().update(
+        spreadsheetId=spreadsheet_id,
+        range=f"{tab_name}!A{new_row}",
+        valueInputOption="RAW",
+        body={"values": [[target_date]]}
+    ).execute()
+
+    # Invalidate col_a cache since we modified the sheet
+    _col_a_cache.pop(cache_key, None)
+
+    return tab_name, new_row, sheet_id
+
+
+def get_row_data(spreadsheet_id: str, target_date: str) -> dict:
+    sheets, _ = get_services()
+    tab_name, row, _ = find_row_for_date(spreadsheet_id, target_date)
 
     result = sheets.spreadsheets().values().get(
-        spreadsheetId=sheet_id,
-        range=f"Expenses!A{row}:I{row}"
+        spreadsheetId=spreadsheet_id,
+        range=f"{tab_name}!A{row}:H{row}"
     ).execute()
 
     values = result.get("values", [[]])[0]
@@ -107,74 +258,25 @@ def get_row_data(sheet_id: str, target_date: str) -> dict:
 
 
 def detect_conflicts(parsed: dict, existing: dict) -> list:
-    """
-    Compare parsed new values against existing row.
-    Returns list of conflict dicts: {field, old_value, new_value}
-    """
     conflicts = []
-    check_fields = ["breakfast", "lunch", "dinner"]
-
-    for field in check_fields:
+    for field in ["breakfast", "lunch", "dinner", "other"]:
         new_val = parsed.get(field)
         old_val = existing.get(field)
-        if new_val is not None and old_val and str(old_val).strip() != "":
-            if str(new_val) != str(old_val):
-                conflicts.append({
-                    "field": field,
-                    "old_value": old_val,
-                    "new_value": new_val
-                })
-
+        if new_val is None:
+            continue
+        old_f = safe_float(old_val)
+        # Only conflict if existing value is a real non-zero number
+        if old_f > 0:
+            if float(new_val) != old_f:
+                conflicts.append({"field": field, "old_value": old_val, "new_value": new_val})
     return conflicts
 
 
-def build_other_description(others: list, existing_desc: str = "") -> tuple:
-    """
-    Build other_amount (total) and other_description string.
-    Appends to existing description if present.
-    Format: grab (RM12.00), gift (RM50.00)
-    """
-    if not others:
-        return None, existing_desc
-
-    total = sum(float(o["amount"]) for o in others)
-    new_parts = [f"{o['description']} (RM{float(o['amount']):.2f})" for o in others]
-
-    if existing_desc and existing_desc.strip():
-        combined_desc = existing_desc.strip() + ", " + ", ".join(new_parts)
-    else:
-        combined_desc = ", ".join(new_parts)
-
-    return total, combined_desc
-
-
-def calculate_status(existing: dict, parsed: dict, others_total: float = 0) -> str:
-    """Calculate status based on total daily spending."""
-    from config import STATUS_LOW_MAX, STATUS_MEDIUM_MAX
-
-    fields = ["breakfast", "lunch", "dinner"]
-    total = 0.0
-
-    for field in fields:
-        # Use new parsed value if available, else existing
-        val = parsed.get(field) or existing.get(field)
-        if val:
-            try:
-                total += float(val)
-            except ValueError:
-                pass
-
-    # Add others
-    total += others_total
-
-    # Add existing other_amount if no new others
-    if others_total == 0 and existing.get("other_amount"):
-        try:
-            total += float(existing["other_amount"])
-        except ValueError:
-            pass
-
-    if total <= STATUS_LOW_MAX:
+def calculate_status(total: float) -> str:
+    from config import STATUS_NONE_MAX, STATUS_LOW_MAX, STATUS_MEDIUM_MAX
+    if total <= STATUS_NONE_MAX:
+        return "None"
+    elif total <= STATUS_LOW_MAX:
         return "Low"
     elif total <= STATUS_MEDIUM_MAX:
         return "Medium"
@@ -182,84 +284,114 @@ def calculate_status(existing: dict, parsed: dict, others_total: float = 0) -> s
         return "High"
 
 
-def save_expense(sheet_id: str, parsed: dict, target_date: str, conflict_resolutions: dict = None):
-    """
-    Write parsed expense to sheet.
-    conflict_resolutions: {field: "replace" | "add"} for conflicting fields
-    """
+def save_expense(spreadsheet_id: str, parsed: dict, target_date: str, conflict_resolutions: dict = None):
     sheets, _ = get_services()
-    row = find_or_create_row(sheets, sheet_id, target_date)
-    existing = get_row_data(sheet_id, target_date)
+    tab_name, row, sheet_id = find_row_for_date(spreadsheet_id, target_date)
+    existing = get_row_data(spreadsheet_id, target_date)
 
-    # Handle others
-    others = parsed.get("others") or []
-    others_total, others_desc = build_other_description(others, existing.get("other_description", ""))
-
-    # Build final values
     updates = {}
 
-    for field in ["breakfast", "lunch", "dinner"]:
+    for field in ["breakfast", "lunch", "dinner", "other"]:
         new_val = parsed.get(field)
         old_val = existing.get(field)
-
         if new_val is None:
             continue
-
         resolution = (conflict_resolutions or {}).get(field, "replace")
-
-        if old_val and str(old_val).strip():
+        old_f = safe_float(old_val) if safe_float(old_val) > 0 else None
+        if old_f is not None:
             if resolution == "add":
-                updates[field] = round(float(old_val) + float(new_val), 2)
+                updates[field] = round(old_f + float(new_val), 2)
             elif resolution == "replace":
-                updates[field] = new_val
-            # "keep" → don't update
+                updates[field] = float(new_val)
         else:
-            updates[field] = new_val
-
-    if others_total is not None:
-        # Add to existing other_amount if present
-        existing_other = existing.get("other_amount")
-        if existing_other and str(existing_other).strip():
-            updates["other_amount"] = round(float(existing_other) + others_total, 2)
-        else:
-            updates["other_amount"] = round(others_total, 2)
-        updates["other_description"] = others_desc
+            updates[field] = float(new_val)
 
     if parsed.get("remarks"):
-        updates["remarks"] = parsed["remarks"]
+        old_remarks = existing.get("remarks", "")
+        updates["remarks"] = (old_remarks.strip() + ", " + parsed["remarks"]) if old_remarks and old_remarks.strip() else parsed["remarks"]
 
-    # Calculate and set status
-    updates["status"] = calculate_status(existing, updates, others_total or 0)
+    total_val = sum([
+        safe_float(updates.get("breakfast") or existing.get("breakfast")),
+        safe_float(updates.get("lunch") or existing.get("lunch")),
+        safe_float(updates.get("dinner") or existing.get("dinner")),
+        safe_float(updates.get("other") or existing.get("other")),
+    ])
+    status = calculate_status(total_val)
+    updates["status"] = status
 
-    # Write to sheet
+    # Batch write all fields + total formula in one call
+    batch_data = []
     for field, value in updates.items():
         col = COL_MAP.get(field)
         if col:
-            sheets.spreadsheets().values().update(
-                spreadsheetId=sheet_id,
-                range=f"Expenses!{col}{row}",
-                valueInputOption="RAW",
-                body={"values": [[value]]}
-            ).execute()
+            batch_data.append({"range": f"{tab_name}!{col}{row}", "values": [[value]]})
+    batch_data.append({"range": f"{tab_name}!F{row}", "values": [[f"=B{row}+C{row}+D{row}+E{row}"]]})
+
+    if batch_data:
+        sheets.spreadsheets().values().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"valueInputOption": "USER_ENTERED", "data": batch_data}
+        ).execute()
+
+    # Status column colour only
+    color = STATUS_COLORS.get(status, STATUS_COLORS["None"])
+    sheets.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [{
+            "repeatCell": {
+                "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 7, "endColumnIndex": 8},
+                "cell": {"userEnteredFormat": {"backgroundColor": color}},
+                "fields": "userEnteredFormat.backgroundColor"
+            }
+        }]}
+    ).execute()
 
 
-def delete_field(sheet_id: str, target_date: str, field: str):
-    """Clear a specific field for a given date."""
+def delete_field(spreadsheet_id: str, target_date: str, field: str):
     sheets, _ = get_services()
-    row = find_or_create_row(sheets, sheet_id, target_date)
+    tab_name, row, _ = find_row_for_date(spreadsheet_id, target_date)
     col = COL_MAP.get(field)
     if col:
         sheets.spreadsheets().values().clear(
-            spreadsheetId=sheet_id,
-            range=f"Expenses!{col}{row}"
+            spreadsheetId=spreadsheet_id,
+            range=f"{tab_name}!{col}{row}"
         ).execute()
 
 
-def delete_row_data(sheet_id: str, target_date: str):
-    """Clear all expense fields for a given date (keep date and day)."""
+def delete_row_data(spreadsheet_id: str, target_date: str):
     sheets, _ = get_services()
-    row = find_or_create_row(sheets, sheet_id, target_date)
+    tab_name, row, _ = find_row_for_date(spreadsheet_id, target_date)
     sheets.spreadsheets().values().clear(
-        spreadsheetId=sheet_id,
-        range=f"Expenses!C{row}:I{row}"
+        spreadsheetId=spreadsheet_id,
+        range=f"{tab_name}!B{row}:H{row}"
     ).execute()
+
+
+def create_user_sheet(full_name: str) -> str:
+    sheets, drive = get_services()
+    title = f"{SPREADSHEET_TITLE_PREFIX} - {full_name}"
+
+    spreadsheet = sheets.spreadsheets().create(
+        body={"properties": {"title": title}},
+        fields="spreadsheetId"
+    ).execute()
+    spreadsheet_id = spreadsheet["spreadsheetId"]
+
+    meta = sheets.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
+    default_sheet_id = meta["sheets"][0]["properties"]["sheetId"]
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    tab_name = get_month_tab_name(today)
+    create_month_tab(spreadsheet_id, tab_name, today)
+
+    sheets.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [{"deleteSheet": {"sheetId": default_sheet_id}}]}
+    ).execute()
+
+    drive.permissions().create(
+        fileId=spreadsheet_id,
+        body={"type": "user", "role": "writer", "emailAddress": OWNER_EMAIL}
+    ).execute()
+
+    return spreadsheet_id
