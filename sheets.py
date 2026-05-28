@@ -335,15 +335,25 @@ def save_expense(spreadsheet_id: str, parsed: dict, target_date: str, conflict_r
 
     # Status column colour only
     color = STATUS_COLORS.get(status, STATUS_COLORS["None"])
+    row_color = {"red": 1.0, "green": 1.0, "blue": 0.337} if total_val > 0 else {"red": 1.0, "green": 1.0, "blue": 1.0}
     sheets.spreadsheets().batchUpdate(
         spreadsheetId=spreadsheet_id,
-        body={"requests": [{
-            "repeatCell": {
-                "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 7, "endColumnIndex": 8},
-                "cell": {"userEnteredFormat": {"backgroundColor": color}},
-                "fields": "userEnteredFormat.backgroundColor"
+        body={"requests": [
+            {
+                "repeatCell": {
+                    "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 7, "endColumnIndex": 8},
+                    "cell": {"userEnteredFormat": {"backgroundColor": color}},
+                    "fields": "userEnteredFormat.backgroundColor"
+                }
+            },
+            {
+                "repeatCell":{
+                    "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 0, "endColumnIndex": 7},
+                    "cell": {"userEnteredFormat": {"backgroundColor": row_color}},
+                    "fields": "userEnteredFormat.backgroundColor"
+                }
             }
-        }]}
+        ]}
     ).execute()
 
 
