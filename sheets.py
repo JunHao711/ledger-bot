@@ -334,12 +334,16 @@ def save_expense(spreadsheet_id: str, parsed: dict, target_date: str, conflict_r
             body={"valueInputOption": "USER_ENTERED", "data": batch_data}
         ).execute()
 
-    # Status column colour only
+    # Status column colour (background)
     color = STATUS_COLORS.get(status, STATUS_COLORS["None"])
-    row_color = {"red": 1.0, "green": 1.0, "blue": 0.337} if total_val > 0 else {"red": 1.0, "green": 1.0, "blue": 1.0}
+
+    # Font colour — yellow (#FFFF56) if has expenses, white if empty
+    font_color = {"red": 1.0, "green": 1.0, "blue": 0.337} if total_val > 0 else {"red": 1.0, "green": 1.0, "blue": 1.0}
+
     sheets.spreadsheets().batchUpdate(
         spreadsheetId=spreadsheet_id,
         body={"requests": [
+            # Status column background colour (H)
             {
                 "repeatCell": {
                     "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 7, "endColumnIndex": 8},
@@ -347,11 +351,12 @@ def save_expense(spreadsheet_id: str, parsed: dict, target_date: str, conflict_r
                     "fields": "userEnteredFormat.backgroundColor"
                 }
             },
+            # Font colour for entire row A-G
             {
-                "repeatCell":{
+                "repeatCell": {
                     "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 0, "endColumnIndex": 7},
-                    "cell": {"userEnteredFormat": {"backgroundColor": row_color}},
-                    "fields": "userEnteredFormat.backgroundColor"
+                    "cell": {"userEnteredFormat": {"textFormat": {"foregroundColor": font_color}}},
+                    "fields": "userEnteredFormat.textFormat.foregroundColor"
                 }
             }
         ]}
