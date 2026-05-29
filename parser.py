@@ -156,21 +156,27 @@ def format_query_reply(existing: dict, target_date: str) -> str:
     remarks = existing.get("remarks", "")
     status = existing.get("status", "")
 
-    def safe_float(v):
+    def safe_float_local(v):
         try:
-            return float(v)
+            f = float(str(v).replace("RM", "").replace(",", "").strip())
+            return f if f > 0 else None
         except (ValueError, TypeError):
-            return 0.0
+            return None
 
-    total = safe_float(breakfast) + safe_float(lunch) + safe_float(dinner) + safe_float(other)
+    b = safe_float_local(breakfast)
+    l = safe_float_local(lunch)
+    d = safe_float_local(dinner)
+    o = safe_float_local(other)
+
+    total = sum([b or 0, l or 0, d or 0, o or 0])
 
     lines = [
         f"📊 *Spending Summary — {date_label(target_date)}*",
         "",
-        f"🌅 Breakfast:  {fmt_rm(breakfast) if breakfast else '—'}",
-        f"☀️  Lunch:      {fmt_rm(lunch) if lunch else '—'}",
-        f"🌙 Dinner:     {fmt_rm(dinner) if dinner else '—'}",
-        f"🧾 Other:      {fmt_rm(other) if other else '—'}",
+        f"🌅 Breakfast:  {fmt_rm(b) if b else '—'}",
+        f"☀️  Lunch:      {fmt_rm(l) if l else '—'}",
+        f"🌙 Dinner:     {fmt_rm(d) if d else '—'}",
+        f"🧾 Other:      {fmt_rm(o) if o else '—'}",
         "",
         f"💰 *Total:     {fmt_rm(total)}*",
         f"📊 Status:    {status or calculate_status(total)}",

@@ -249,7 +249,8 @@ def get_row_data(spreadsheet_id: str, target_date: str) -> dict:
 
     result = sheets.spreadsheets().values().get(
         spreadsheetId=spreadsheet_id,
-        range=f"{tab_name}!A{row}:H{row}"
+        range=f"{tab_name}!A{row}:H{row}",
+        valueRenderOption="UNFORMATTED_VALUE"
     ).execute()
 
     values = result.get("values", [[]])[0]
