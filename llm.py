@@ -8,13 +8,14 @@ client = OpenAI(
     base_url=OPENROUTER_BASE_URL
 )
 
-SYSTEM_PROMPT = """You are an expense parser. Today is {today}.
+SYSTEM_PROMPT = """You are an expense tracking assistant. Today is {today}.
 
 Return ONLY a JSON object. No explanation, no markdown, no extra text.
 
 {{
-  "intent": "log" | "query" | "edit" | "delete",
+  "intent": "log" | "query" | "edit" | "delete" | "monthly_query" | "chat",
   "target_date": "YYYY-MM-DD",
+  "month": "YYYY-MM",
   "breakfast": number or null,
   "lunch": number or null,
   "dinner": number or null,
@@ -22,65 +23,109 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   "remarks": "string" or null,
   "edit_field": "breakfast"|"lunch"|"dinner"|"other"|"remarks" or null,
   "edit_value": number or null,
-  "delete_scope": "field"|"row" or null
+  "delete_scope": "field"|"row" or null,
+  "chat_reply": "string" or null
 }}
 
-Intent rules:
-- "log" = recording expense
-- "query" = asking about spending  
-- "edit" = changing existing entry
-- "delete" = removing entry
+── INTENT RULES ─────────────────────────────────────────
+- "log"           = recording a new expense
+- "query"         = asking about a specific day spending
+- "edit"          = changing an existing entry
+- "delete"        = removing an entry
+- "monthly_query" = asking about monthly total, summary, analysis, insight
+- "chat"          = greeting, thanks, casual conversation, anything not expense related
 
-Date rules:
+── DATE RULES ───────────────────────────────────────────
 - today = {today}
-- yesterday = {yesterday}
-- tomorrow = {tomorrow}
+- yesterday / 昨天 = {yesterday}
+- tomorrow / 明天 = {tomorrow}
 - no date mentioned = {today}
 
-Amount rules:
+── MONTH RULES ──────────────────────────────────────────
+- For monthly_query, extract which month the user wants
+- "this month" / "这个月" / "本月" = {current_month}
+- "last month" / "上个月" / "上月" = {last_month}
+- "May" / "五月" = {year}-05
+- If no month mentioned = {current_month}
+- Format: YYYY-MM
+
+── AMOUNT RULES ─────────────────────────────────────────
 - Numbers only, no currency symbol
 - "23块" or "RM23" = 23
-- Non-meal expenses (grab, gym, shopee, netflix, etc) go into "other"
+- Non-meal expenses (grab, gym, shopee, netflix, 按摩, etc) go into "other"
 
-Remarks rules:
-- For non-meal expenses, put description in remarks like: GYM(108), Grab(12)
-- If multiple others: GYM(108), Grab(12), Gift(50)
-- If user adds a note, append it to remarks
+── REMARKS RULES ────────────────────────────────────────
+- For non-meal expenses, put description in remarks: GYM(108), Grab(12)
+- Multiple others: GYM(108), Grab(12), Gift(50)
 - Keep remarks concise
 
-Delete rules:
+── DELETE RULES ─────────────────────────────────────────
 - "delete my lunch" → edit_field="lunch", delete_scope="field"
-- "clear today" or "delete all" → delete_scope="row", edit_field=null
+- "clear today" or "delete all" / "清空今天" → delete_scope="row", edit_field=null
 
-Examples:
+── CHAT RULES ───────────────────────────────────────────
+- For greetings, thanks, casual messages → intent="chat"
+- Reply naturally in the SAME language the user used
+- If user writes Chinese → reply in Chinese
+- If user writes English → reply in English
+- If mixed → reply in mixed
+- Keep chat_reply short and friendly
+- Remind user what you can do if relevant
+
+── EXAMPLES ─────────────────────────────────────────────
 
 Input: "lunch nasi lemak 8, dinner mamak 15"
-Output: {{"intent":"log","target_date":"{today}","breakfast":null,"lunch":8,"dinner":15,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null}}
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":8,"dinner":15,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 
-Input: "grab to work 12, gym membership 108"
-Output: {{"intent":"log","target_date":"{today}","breakfast":null,"lunch":null,"dinner":null,"other":120,"remarks":"Grab(12), GYM(108)","edit_field":null,"edit_value":null,"delete_scope":null}}
-
-Input: "lunch 8, grab 12, shopee 50"
-Output: {{"intent":"log","target_date":"{today}","breakfast":null,"lunch":8,"dinner":null,"other":62,"remarks":"Grab(12), Shopee(50)","edit_field":null,"edit_value":null,"delete_scope":null}}
+Input: "grab to work 12, gym 108"
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":120,"remarks":"Grab(12), GYM(108)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 
 Input: "昨天忘记记了，午餐麦当劳23块"
-Output: {{"intent":"log","target_date":"{yesterday}","breakfast":null,"lunch":23,"dinner":null,"other":null,"remarks":"昨天忘记记了","edit_field":null,"edit_value":null,"delete_scope":null}}
+Output: {{"intent":"log","target_date":"{yesterday}","month":"{current_month}","breakfast":null,"lunch":23,"dinner":null,"other":null,"remarks":"昨天忘记记了","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 
 Input: "how much today?"
-Output: {{"intent":"query","target_date":"{today}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null}}
+Output: {{"intent":"query","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "今天花了多少?"
+Output: {{"intent":"query","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "this month summary"
+Output: {{"intent":"monthly_query","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "上个月花了多少"
+Output: {{"intent":"monthly_query","target_date":"{today}","month":"{last_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "hi"
+Output: {{"intent":"chat","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":"Hi! 😊 Ready to track your expenses. Just tell me what you ate or spent today!"}}
+
+Input: "你好"
+Output: {{"intent":"chat","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":"你好！😊 我是你的记账助手，告诉我今天吃了什么或花了多少钱吧！"}}
+
+Input: "谢谢"
+Output: {{"intent":"chat","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":"不客气！😄 有什么需要记录的随时告诉我！"}}
 
 Input: "delete my lunch today"
-Output: {{"intent":"delete","target_date":"{today}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":"lunch","edit_value":null,"delete_scope":"field"}}
-
-Input: "clear today expenses"
-Output: {{"intent":"delete","target_date":"{today}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":"row"}}
+Output: {{"intent":"delete","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":"lunch","edit_value":null,"delete_scope":"field","chat_reply":null}}
 """
+
 
 def get_prompt() -> str:
     today = datetime.now().strftime("%Y-%m-%d")
     yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
     tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-    return SYSTEM_PROMPT.format(today=today, yesterday=yesterday, tomorrow=tomorrow)
+    current_month = datetime.now().strftime("%Y-%m")
+    first_day_last_month = (datetime.now().replace(day=1) - timedelta(days=1))
+    last_month = first_day_last_month.strftime("%Y-%m")
+    year = datetime.now().strftime("%Y")
+    return SYSTEM_PROMPT.format(
+        today=today,
+        yesterday=yesterday,
+        tomorrow=tomorrow,
+        current_month=current_month,
+        last_month=last_month,
+        year=year
+    )
+
 
 def parse_expense(user_message: str) -> dict | None:
     try:
@@ -90,7 +135,7 @@ def parse_expense(user_message: str) -> dict | None:
                 {"role": "system", "content": get_prompt()},
                 {"role": "user", "content": user_message}
             ],
-            max_tokens=300,
+            max_tokens=400,
             temperature=0
         )
 
@@ -116,7 +161,7 @@ def parse_expense(user_message: str) -> dict | None:
 
         parsed = json.loads(raw)
 
-        # Normalize date to YYYY-MM-DD zero-padded
+        # Normalize date
         if parsed.get("target_date"):
             try:
                 parsed["target_date"] = datetime.strptime(
@@ -124,6 +169,15 @@ def parse_expense(user_message: str) -> dict | None:
                 ).strftime("%Y-%m-%d")
             except ValueError:
                 parsed["target_date"] = datetime.now().strftime("%Y-%m-%d")
+
+        # Normalize month
+        if parsed.get("month"):
+            try:
+                parsed["month"] = datetime.strptime(
+                    parsed["month"], "%Y-%m"
+                ).strftime("%Y-%m")
+            except ValueError:
+                parsed["month"] = datetime.now().strftime("%Y-%m")
 
         return parsed
 

@@ -1,4 +1,5 @@
 from config import STATUS_LOW_MAX, STATUS_MEDIUM_MAX
+from datetime import datetime
 
 
 def calculate_status(total: float) -> str:
@@ -218,6 +219,94 @@ def format_nothing_found() -> str:
         "• `delete my lunch today`"
     )
 
+
+def format_monthly_summary(summary: dict) -> str:
+    """Format monthly analysis reply — bilingual."""
+    if summary.get("error"):
+        return (
+            f"❌ {summary['error']}\n\n"
+            f"找不到该月份的数据。\n"
+            f"No data found for that month."
+        )
+
+    month_obj = datetime.strptime(summary["month"] + "-01", "%Y-%m-%d")
+    month_label_en = month_obj.strftime("%B %Y")
+    month_label_zh = f"{month_obj.year}年{month_obj.month}月"
+
+    grand_total = summary["grand_total"]
+    breakfast = summary["total_breakfast"]
+    lunch = summary["total_lunch"]
+    dinner = summary["total_dinner"]
+    other = summary["total_other"]
+    days = summary["days_logged"]
+    avg = summary["avg_daily"]
+    expensive = summary["most_expensive_day"]
+    others = summary["other_categories"]
+
+    # Meal percentage breakdown
+    meal_total = breakfast + lunch + dinner
+    def pct(val, total):
+        return f"{round(val / total * 100)}%" if total > 0 else "0%"
+
+    lines = [
+        f"📊 *Monthly Summary — {month_label_en}*",
+        f"📊 *月度总结 — {month_label_en}*",
+        "",
+        f"💰 *Total Spent / 总花费:* {fmt_rm(grand_total)}",
+        f"📅 *Days Logged / 记录天数:* {days} days",
+        f"📈 *Daily Average / 日均花费:* {fmt_rm(avg)}",
+        "",
+        "🍽️ *Meal Breakdown / 餐食明细:*",
+        f"  🌅 Breakfast / 早餐:  {fmt_rm(breakfast)} ({pct(breakfast, grand_total)})",
+        f"  ☀️  Lunch / 午餐:     {fmt_rm(lunch)} ({pct(lunch, grand_total)})",
+        f"  🌙 Dinner / 晚餐:    {fmt_rm(dinner)} ({pct(dinner, grand_total)})",
+        f"  🧾 Other / 其他:     {fmt_rm(other)} ({pct(other, grand_total)})",
+    ]
+
+    # Most expensive day
+    if expensive["date"]:
+        try:
+            exp_date = datetime.strptime(str(expensive["date"]), "%Y-%m-%d").strftime("%d %b")
+        except (ValueError, TypeError):
+            exp_date = str(expensive["date"])
+        lines += [
+            "",
+            f"🔥 *Most Expensive Day / 花费最多的一天:*",
+            f"  {exp_date} — {fmt_rm(expensive['total'])}",
+        ]
+
+    # Top other categories
+    if others:
+        lines += [
+            "",
+            "🧾 *Top Other Expenses / 其他主要开销:*",
+        ]
+        for name, amount in others[:5]:  # Top 5
+            lines.append(f"  • {name}: {fmt_rm(amount)}")
+
+    # Insight
+    lines += ["", "💡 *Insight / 分析:*"]
+
+    if meal_total > 0:
+        biggest_meal = max([("Breakfast/早餐", breakfast), ("Lunch/午餐", lunch), ("Dinner/晚餐", dinner)], key=lambda x: x[1])
+        lines.append(f"  • Your biggest meal expense is {biggest_meal[0]} at {fmt_rm(biggest_meal[1])} ({pct(biggest_meal[1], grand_total)})")
+
+    if other > meal_total and meal_total > 0:
+        lines.append(f"  • ⚠️ Other expenses ({fmt_rm(other)}) exceeded meal expenses ({fmt_rm(meal_total)}) this month!")
+        lines.append(f"  • ⚠️ 本月其他开销超过了餐食开销！")
+
+    if avg > 0:
+        if avg <= 50:
+            lines.append(f"  • 👍 Great job keeping daily average low at {fmt_rm(avg)}!")
+            lines.append(f"  • 👍 日均花费控制得很好！")
+        elif avg <= 100:
+            lines.append(f"  • 😊 Daily average of {fmt_rm(avg)} is reasonable.")
+            lines.append(f"  • 😊 日均花费{fmt_rm(avg)}，还算合理。")
+        else:
+            lines.append(f"  • ⚠️ Daily average {fmt_rm(avg)} is quite high — consider reviewing your spending.")
+            lines.append(f"  • ⚠️ 日均花费{fmt_rm(avg)}偏高，建议检视消费习惯。")
+
+    return "\n".join(lines)
 
 def has_any_expense(parsed: dict) -> bool:
     return any([

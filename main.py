@@ -8,18 +8,37 @@ from users import (
     is_approved, is_pending, add_pending_user,
     approve_user, reject_user, get_user, get_all_users, set_user_sheet
 )
-from sheets import get_row_data, detect_conflicts, save_expense, delete_field, delete_row_data, create_user_sheet
 from llm import parse_expense
+from sheets import get_row_data, detect_conflicts, save_expense, delete_field, delete_row_data, create_user_sheet, get_month_summary
 from parser import (
     format_confirmation, format_conflict, format_query_reply,
     format_delete_confirmation, format_nothing_found, has_any_expense,
-    fmt_field
+    fmt_field, format_monthly_summary
 )
 import asyncio
+import logging
+import os
+from datetime import datetime as dt
 
 # ── Session store ─────────────────────────────────────────────────────────────
 # { telegram_id: { "parsed", "sheet_id", "target_date", "existing", "conflicts", "resolved" } }
 sessions = {}
+
+# ── Logging setup ─────────────────────────────────────────────────────────────
+os.makedirs("logs", exist_ok=True)
+logging.basicConfig(
+    level=logging.ERROR,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler("logs/error.log"),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+# ── Stats tracking ────────────────────────────────────────────────────────────
+bot_start_time = dt.now()
+message_count = 0
 
 
 # ── /start ────────────────────────────────────────────────────────────────────
@@ -170,6 +189,8 @@ async def set_sheet(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     telegram_id = user.id
+    global message_count
+    message_count += 1
 
     if not is_approved(telegram_id):
         await update.message.reply_text("⛔ You are not approved to use this bot.")
@@ -192,6 +213,25 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     intent = parsed.get("intent", "log")
     target_date = parsed.get("target_date")
+
+    # ── CHAT ──
+    if intent == "chat":
+        reply = parsed.get("chat_reply") or "😊 I'm here! Just tell me your expenses or ask about your spending."
+        await update.message.reply_text(reply)
+        return
+
+    # ── MONTHLY QUERY ──
+    if intent == "monthly_query":
+        month = parsed.get("month") or dt.now().strftime("%Y-%m")
+        processing_msg = await update.message.reply_text("📊 Analysing your monthly data... / 正在分析月度数据...")
+        try:
+            summary = get_month_summary(sheet_id, month)
+            text = format_monthly_summary(summary)
+            await processing_msg.edit_text(text, parse_mode="Markdown")
+        except Exception as e:
+            logger.error(f"Monthly summary error: {e}", exc_info=True)
+            await processing_msg.edit_text("❌ Failed to load monthly summary. Please try again.")
+        return
 
     # ── QUERY ──
     if intent == "query":
@@ -431,6 +471,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
                 await query.edit_message_text("✅ *Saved to your Google Sheet!*", parse_mode="Markdown")
             except Exception as e:
+                logger.error(f"Save failed for user {telegram_id}: {e}", exc_info=True)
                 print(f"Background save error: {e}")
                 await context.bot.send_message(
                     chat_id=telegram_id,
@@ -584,6 +625,37 @@ async def guide(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=guide_menu_keyboard()
     )
 
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_TELEGRAM_ID:
+        return
+
+    uptime = dt.now() - bot_start_time
+    hours, remainder = divmod(int(uptime.total_seconds()), 3600)
+    minutes, seconds = divmod(remainder, 60)
+
+    users = get_all_users()
+    approved_count = sum(1 for u in users.values() if u["approved"])
+    pending_count = sum(1 for u in users.values() if not u["approved"])
+
+    # Check error log size
+    try:
+        with open("logs/error.log") as f:
+            error_lines = f.readlines()
+        recent_errors = len([l for l in error_lines if l.strip()])
+    except FileNotFoundError:
+        recent_errors = 0
+
+    await update.message.reply_text(
+        f"🤖 *Bot Status*\n\n"
+        f"⏱️ Uptime: {hours}h {minutes}m {seconds}s\n"
+        f"📨 Messages today: {message_count}\n"
+        f"👥 Approved users: {approved_count}\n"
+        f"⏳ Pending users: {pending_count}\n"
+        f"❌ Total errors logged: {recent_errors}\n\n"
+        f"🕐 Started: {bot_start_time.strftime('%Y-%m-%d %H:%M:%S')}",
+        parse_mode="Markdown"
+    )
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
@@ -595,6 +667,7 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("reject", reject))
     app.add_handler(CommandHandler("guide", guide))
     app.add_handler(CommandHandler("setsheet", set_sheet))
+    app.add_handler(CommandHandler("status", status))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(CallbackQueryHandler(handle_callback))
 

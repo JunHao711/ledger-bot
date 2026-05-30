@@ -437,6 +437,101 @@ def delete_row_data(spreadsheet_id: str, target_date: str):
         }]}
     ).execute()
 
+def get_month_summary(spreadsheet_id: str, month: str) -> dict:
+    """
+    Read entire month tab and return summary data.
+    month format: YYYY-MM
+    """
+    sheets, _ = get_services()
+
+    # Build tab name from month
+    date_str = f"{month}-01"
+    tab_name = get_month_tab_name(date_str)
+
+    # Check tab exists
+    tab_meta = get_all_sheet_meta(spreadsheet_id)
+    if tab_name not in tab_meta:
+        return {"error": f"No data found for {tab_name}"}
+
+    # Read all data in one call
+    result = sheets.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id,
+        range=f"{tab_name}!A2:H100",
+        valueRenderOption="UNFORMATTED_VALUE"
+    ).execute()
+
+    rows = result.get("values", [])
+
+    total_breakfast = 0.0
+    total_lunch = 0.0
+    total_dinner = 0.0
+    total_other = 0.0
+    days_logged = 0
+    most_expensive_day = {"date": None, "total": 0.0}
+    other_categories = {}  # { "Grab": 120.0, "GYM": 108.0 }
+
+    for row in rows:
+        if not row or str(row[0]).upper() == "TOTAL":
+            continue
+
+        raw_date = row[0] if len(row) > 0 else ""
+        if isinstance(raw_date, int):
+            # Convert Excel serial date to string
+            from datetime import date as date_type
+            excel_epoch = datetime(1899, 12, 30)
+            date = (excel_epoch + timedelta(days=raw_date)).strftime("%Y-%m-%d")
+        else:
+            date = str(raw_date)
+        breakfast = safe_float(row[1]) if len(row) > 1 else 0.0
+        lunch = safe_float(row[2]) if len(row) > 2 else 0.0
+        dinner = safe_float(row[3]) if len(row) > 3 else 0.0
+        other = safe_float(row[4]) if len(row) > 4 else 0.0
+        remarks = row[6] if len(row) > 6 else ""
+
+        day_total = breakfast + lunch + dinner + other
+        if day_total == 0:
+            continue
+
+        days_logged += 1
+        total_breakfast += breakfast
+        total_lunch += lunch
+        total_dinner += dinner
+        total_other += other
+
+        # Track most expensive day
+        if day_total > most_expensive_day["total"]:
+            most_expensive_day = {"date": date, "total": day_total}
+
+        # Parse other categories from remarks
+        # Format: "Grab(12), GYM(108)"
+        if remarks:
+            import re
+            matches = re.findall(r'([^\(,，]+)\(([0-9.]+)\)', str(remarks))
+            for name, amount in matches:
+                name = name.strip()
+                if name:
+                    other_categories[name] = other_categories.get(name, 0.0) + float(amount)
+
+    grand_total = total_breakfast + total_lunch + total_dinner + total_other
+    avg_daily = round(grand_total / days_logged, 2) if days_logged > 0 else 0.0
+
+    # Sort other categories by amount
+    sorted_others = sorted(other_categories.items(), key=lambda x: x[1], reverse=True)
+
+    return {
+        "tab_name": tab_name,
+        "month": month,
+        "grand_total": round(grand_total, 2),
+        "total_breakfast": round(total_breakfast, 2),
+        "total_lunch": round(total_lunch, 2),
+        "total_dinner": round(total_dinner, 2),
+        "total_other": round(total_other, 2),
+        "days_logged": days_logged,
+        "avg_daily": avg_daily,
+        "most_expensive_day": most_expensive_day,
+        "other_categories": sorted_others,
+        "error": None
+    }
 
 def create_user_sheet(full_name: str) -> str:
     sheets, drive = get_services()
