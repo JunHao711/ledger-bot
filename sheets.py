@@ -334,16 +334,39 @@ def save_expense(spreadsheet_id: str, parsed: dict, target_date: str, conflict_r
             body={"valueInputOption": "USER_ENTERED", "data": batch_data}
         ).execute()
 
-    # Status column colour (background)
+    # Status column background colour (H)
     color = STATUS_COLORS.get(status, STATUS_COLORS["None"])
 
-    # Font colour — yellow (#FFFF56) if has expenses, white if empty
-    font_color = {"red": 1.0, "green": 1.0, "blue": 0.337} if total_val > 0 else {"red": 1.0, "green": 1.0, "blue": 1.0}
+    # Build font colour requests — yellow for each filled cell only
+    font_requests = []
+    yellow = {"red": 1.0, "green": 1.0, "blue": 0.337}
 
+    col_index_map = {
+        "breakfast": 1,  # B
+        "lunch": 2,      # C
+        "dinner": 3,     # D
+        "other": 4,      # E
+        "remarks": 6,    # G
+    }
+
+    for field, col_idx in col_index_map.items():
+        # Check if this field has a real value
+        val = updates.get(field) or existing.get(field)
+        has_value = safe_float(val) > 0 if field != "remarks" else bool(val)
+
+        if has_value:
+            font_requests.append({
+                "repeatCell": {
+                    "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": col_idx, "endColumnIndex": col_idx + 1},
+                    "cell": {"userEnteredFormat": {"textFormat": {"foregroundColor": yellow}}},
+                    "fields": "userEnteredFormat.textFormat.foregroundColor"
+                }
+            })
+
+    # Status background + all font colour requests in one call
     sheets.spreadsheets().batchUpdate(
         spreadsheetId=spreadsheet_id,
         body={"requests": [
-            # Status column background colour (H)
             {
                 "repeatCell": {
                     "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 7, "endColumnIndex": 8},
@@ -351,35 +374,67 @@ def save_expense(spreadsheet_id: str, parsed: dict, target_date: str, conflict_r
                     "fields": "userEnteredFormat.backgroundColor"
                 }
             },
-            # Font colour for entire row A-G
-            {
-                "repeatCell": {
-                    "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 0, "endColumnIndex": 7},
-                    "cell": {"userEnteredFormat": {"textFormat": {"foregroundColor": font_color}}},
-                    "fields": "userEnteredFormat.textFormat.foregroundColor"
-                }
-            }
+            *font_requests
         ]}
     ).execute()
 
 
 def delete_field(spreadsheet_id: str, target_date: str, field: str):
     sheets, _ = get_services()
-    tab_name, row, _ = find_row_for_date(spreadsheet_id, target_date)
+    tab_name, row, sheet_id = find_row_for_date(spreadsheet_id, target_date)
     col = COL_MAP.get(field)
+    col_index_map = {
+        "breakfast": 1,
+        "lunch": 2,
+        "dinner": 3,
+        "other": 4,
+        "remarks": 6,
+    }
     if col:
-        sheets.spreadsheets().values().clear(
+        # Clear the value
+        reset_val = "" if field == "remarks" else 0
+        sheets.spreadsheets().values().update(
             spreadsheetId=spreadsheet_id,
-            range=f"{tab_name}!{col}{row}"
+            range=f"{tab_name}!{col}{row}",
+            valueInputOption="RAW",
+            body={"values": [[reset_val]]}
         ).execute()
+
+        # Reset font colour to white for that cell
+        col_idx = col_index_map.get(field)
+        if col_idx is not None:
+            sheets.spreadsheets().batchUpdate(
+                spreadsheetId=spreadsheet_id,
+                body={"requests": [{
+                    "repeatCell": {
+                        "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": col_idx, "endColumnIndex": col_idx + 1},
+                        "cell": {"userEnteredFormat": {"textFormat": {"foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0}}}},
+                        "fields": "userEnteredFormat.textFormat.foregroundColor"
+                    }
+                }]}
+            ).execute()
 
 
 def delete_row_data(spreadsheet_id: str, target_date: str):
     sheets, _ = get_services()
-    tab_name, row, _ = find_row_for_date(spreadsheet_id, target_date)
+    tab_name, row, sheet_id = find_row_for_date(spreadsheet_id, target_date)
+
+    # Clear all expense values
     sheets.spreadsheets().values().clear(
         spreadsheetId=spreadsheet_id,
         range=f"{tab_name}!B{row}:H{row}"
+    ).execute()
+
+    # Reset font colour for all expense columns to white
+    sheets.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [{
+            "repeatCell": {
+                "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 1, "endColumnIndex": 7},
+                "cell": {"userEnteredFormat": {"textFormat": {"foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0}}}},
+                "fields": "userEnteredFormat.textFormat.foregroundColor"
+            }
+        }]}
     ).execute()
 
 
