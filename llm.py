@@ -80,6 +80,12 @@ Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","brea
 Input: "grab to work 12, gym 108"
 Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":120,"remarks":"Grab(12), GYM(108)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 
+Input: "shopee 40"
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":40,"remarks":"Shopee(40)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "lunch 8, shopee 40, grab 12"
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":8,"dinner":null,"other":52,"remarks":"Shopee(40), Grab(12)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
 Input: "昨天忘记记了，午餐麦当劳23块"
 Output: {{"intent":"log","target_date":"{yesterday}","month":"{current_month}","breakfast":null,"lunch":23,"dinner":null,"other":null,"remarks":"昨天忘记记了","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 

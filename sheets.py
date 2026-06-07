@@ -352,7 +352,7 @@ def save_expense(spreadsheet_id: str, parsed: dict, target_date: str, conflict_r
     for field, col_idx in col_index_map.items():
         # Check if this field has a real value
         val = updates.get(field) or existing.get(field)
-        has_value = safe_float(val) > 0 if field != "remarks" else bool(val)
+        has_value = safe_float(val) > 0
 
         if has_value:
             font_requests.append({
@@ -388,7 +388,6 @@ def delete_field(spreadsheet_id: str, target_date: str, field: str):
         "lunch": 2,
         "dinner": 3,
         "other": 4,
-        "remarks": 6,
     }
     if col:
         # Clear the value
