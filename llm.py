@@ -52,6 +52,7 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
 ── AMOUNT RULES ─────────────────────────────────────────
 - Numbers only, no currency symbol
 - "23块" or "RM23" = 23
+- ALWAYS preserve decimal places exactly as stated — 15.6 = 15.6 NOT 16, 19.75 = 19.75 NOT 20
 - Non-meal expenses (grab, gym, shopee, netflix, 按摩, etc) go into "other"
 
 ── REMARKS RULES ────────────────────────────────────────
@@ -112,6 +113,10 @@ Output: {{"intent":"chat","target_date":"{today}","month":"{current_month}","bre
 
 Input: "delete my lunch today"
 Output: {{"intent":"delete","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":"lunch","edit_value":null,"delete_scope":"field","chat_reply":null}}
+
+Input: "lunch 15.6, dinner 19.75"
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":15.6,"dinner":19.75,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
 """
 
 
