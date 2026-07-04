@@ -8,21 +8,61 @@ from users import (
     is_approved, is_pending, add_pending_user,
     approve_user, reject_user, get_user, get_all_users, set_user_sheet
 )
-from llm import parse_expense
-from sheets import get_row_data, detect_conflicts, save_expense, delete_field, delete_row_data, create_user_sheet, get_month_summary
+from llm import parse_expense, switch_model
+import llm
+from sheets import (
+    get_row_data, detect_conflicts, save_expense, delete_field, delete_row_data,
+    create_user_sheet, get_month_summary, get_services, find_row_for_date,
+    COL_MAP, calculate_status, safe_float, STATUS_COLORS
+)
 from parser import (
     format_confirmation, format_conflict, format_query_reply,
     format_delete_confirmation, format_nothing_found, has_any_expense,
-    fmt_field, format_monthly_summary
+    fmt_field, format_monthly_summary, date_label
 )
+from recurring import get_user_items, add_item, remove_item, get_log_time, set_log_time
 import asyncio
 import logging
 import os
-from datetime import datetime as dt
+from datetime import datetime as dt, timedelta, time as dtime
 
 # ── Session store ─────────────────────────────────────────────────────────────
 # { telegram_id: { "parsed", "sheet_id", "target_date", "existing", "conflicts", "resolved" } }
 sessions = {}
+
+# ── Undo store ────────────────────────────────────────────────────────────────
+# { telegram_id: { "sheet_id", "target_date", "snapshot" } } — snapshot is the row
+# data as it was *before* the last successful save, so /undo can restore it.
+last_actions = {}
+
+
+def revert_expense(spreadsheet_id: str, target_date: str, snapshot: dict):
+    """Overwrite a row with a prior snapshot (exact values, not merged/added)."""
+    sheets, _ = get_services()
+    tab_name, row, sheet_id = find_row_for_date(spreadsheet_id, target_date)
+
+    batch_data = [
+        {"range": f"{tab_name}!{COL_MAP[field]}{row}", "values": [[snapshot.get(field, "")]]}
+        for field in ["breakfast", "lunch", "dinner", "other", "remarks"]
+    ]
+    batch_data.append({"range": f"{tab_name}!F{row}", "values": [[f"=B{row}+C{row}+D{row}+E{row}"]]})
+    sheets.spreadsheets().values().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"valueInputOption": "USER_ENTERED", "data": batch_data}
+    ).execute()
+
+    total = sum(safe_float(snapshot.get(f)) for f in ["breakfast", "lunch", "dinner", "other"])
+    color = STATUS_COLORS.get(calculate_status(total), STATUS_COLORS["None"])
+    sheets.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [{
+            "repeatCell": {
+                "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 7, "endColumnIndex": 8},
+                "cell": {"userEnteredFormat": {"backgroundColor": color}},
+                "fields": "userEnteredFormat.backgroundColor"
+            }
+        }]}
+    ).execute()
 
 # ── Logging setup ─────────────────────────────────────────────────────────────
 os.makedirs("logs", exist_ok=True)
@@ -39,6 +79,20 @@ logger = logging.getLogger(__name__)
 # ── Stats tracking ────────────────────────────────────────────────────────────
 bot_start_time = dt.now()
 message_count = 0
+
+# ── Token usage tracking (resets daily) ────────────────────────────────────────
+daily_tokens = {"date": dt.now().date(), "prompt": 0, "completion": 0, "total": 0}
+
+
+def track_token_usage(usage: dict | None):
+    if not usage:
+        return
+    today = dt.now().date()
+    if daily_tokens["date"] != today:
+        daily_tokens.update({"date": today, "prompt": 0, "completion": 0, "total": 0})
+    daily_tokens["prompt"] += usage["prompt"]
+    daily_tokens["completion"] += usage["completion"]
+    daily_tokens["total"] += usage["total"]
 
 
 # ── /start ────────────────────────────────────────────────────────────────────
@@ -171,6 +225,7 @@ async def set_sheet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("User not found.")
         return
     set_user_sheet(target_id, sheet_id)
+    schedule_recurring_job(context.job_queue, target_id)
     await update.message.reply_text(f"✅ Sheet linked for {user_info['full_name']}!")
     await context.bot.send_message(
         chat_id=target_id,
@@ -181,6 +236,30 @@ async def set_sheet(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "• `吃了麦当劳 23块`"
         ),
         parse_mode="Markdown"
+    )
+
+
+# ── Model switching ────────────────────────────────────────────────────────────
+
+AVAILABLE_MODELS = [
+    "deepseek/deepseek-v4-flash",
+    "google/gemini-2.5-flash-lite",
+]
+
+
+def model_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(m, callback_data=f"model_select_{m}")] for m in AVAILABLE_MODELS
+    ])
+
+
+async def model_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_TELEGRAM_ID:
+        return
+    await update.message.reply_text(
+        f"🧠 Current model: `{llm.LLM_MODEL}`\n\nSelect a model to switch:",
+        parse_mode="Markdown",
+        reply_markup=model_keyboard()
     )
 
 
@@ -206,7 +285,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message.text
     await update.message.reply_text("🔍 Parsing your message...")
 
-    parsed = parse_expense(message)
+    parsed, usage = parse_expense(message)
+    track_token_usage(usage)
     if not parsed:
         await update.message.reply_text(format_nothing_found(), parse_mode="Markdown")
         return
@@ -278,7 +358,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "target_date": target_date,
         "existing": existing,
         "conflicts": conflicts,
-        "resolved": {}
+        "resolved": {},
+        "usage": usage
     }
 
     # If conflicts exist — handle first conflict first
@@ -345,6 +426,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown",
             reply_markup=back_to_menu_keyboard()
         )
+        return
+
+    if data.startswith("model_select_"):
+        if telegram_id != ADMIN_TELEGRAM_ID:
+            return
+        new_model = data[len("model_select_"):]
+        switch_model(new_model)
+        await query.edit_message_text(f"✅ Switched to: {new_model}")
         return
 
     if telegram_id not in sessions:
@@ -469,7 +558,19 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     session_data["target_date"],
                     session_data.get("resolved", {})
                 )
-                await query.edit_message_text("✅ *Saved to your Google Sheet!*", parse_mode="Markdown")
+                last_actions[telegram_id] = {
+                    "sheet_id": session_data["sheet_id"],
+                    "target_date": session_data["target_date"],
+                    "snapshot": session_data["existing"]
+                }
+                text = "✅ *Saved to your Google Sheet!*"
+                usage = session_data.get("usage")
+                if usage:
+                    text += (
+                        f"\n\n💡 _Tokens used: {usage['prompt']} prompt + "
+                        f"{usage['completion']} completion = {usage['total']} total_"
+                    )
+                await query.edit_message_text(text, parse_mode="Markdown")
             except Exception as e:
                 logger.error(f"Save failed for user {telegram_id}: {e}", exc_info=True)
                 print(f"Background save error: {e}")
@@ -645,16 +746,181 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except FileNotFoundError:
         recent_errors = 0
 
+    if daily_tokens["date"] != dt.now().date():
+        daily_tokens.update({"date": dt.now().date(), "prompt": 0, "completion": 0, "total": 0})
+
     await update.message.reply_text(
         f"🤖 *Bot Status*\n\n"
         f"⏱️ Uptime: {hours}h {minutes}m {seconds}s\n"
         f"📨 Messages today: {message_count}\n"
         f"👥 Approved users: {approved_count}\n"
         f"⏳ Pending users: {pending_count}\n"
-        f"❌ Total errors logged: {recent_errors}\n\n"
+        f"❌ Total errors logged: {recent_errors}\n"
+        f"🧠 Current model: `{llm.LLM_MODEL}`\n"
+        f"💡 Tokens used today: {daily_tokens['total']} "
+        f"({daily_tokens['prompt']} prompt + {daily_tokens['completion']} completion)\n\n"
         f"🕐 Started: {bot_start_time.strftime('%Y-%m-%d %H:%M:%S')}",
         parse_mode="Markdown"
     )
+
+async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    action = last_actions.pop(telegram_id, None)
+    if not action:
+        await update.message.reply_text("⚠️ Nothing to undo.")
+        return
+    try:
+        revert_expense(action["sheet_id"], action["target_date"], action["snapshot"])
+    except Exception as e:
+        logger.error(f"Undo failed for {telegram_id}: {e}", exc_info=True)
+        last_actions[telegram_id] = action
+        await update.message.reply_text("⚠️ Undo failed — please try again.")
+        return
+    await update.message.reply_text(f"↩️ Undone your last save for {date_label(action['target_date'])}.")
+
+
+# ── Recurring expenses ────────────────────────────────────────────────────────
+
+def _myt_now() -> dt:
+    return dt.utcnow() + timedelta(hours=8)
+
+
+async def add_recurring(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    if len(context.args) < 3:
+        await update.message.reply_text("Usage: /addrecurring <name> <amount> <day>\nExample: /addrecurring gym 108 1")
+        return
+    name = context.args[0]
+    try:
+        amount = float(context.args[1])
+        day = int(context.args[2])
+    except ValueError:
+        await update.message.reply_text("⚠️ Amount must be a number and day must be an integer.")
+        return
+    if amount <= 0:
+        await update.message.reply_text("⚠️ Amount must be positive.")
+        return
+    if not (1 <= day <= 28):
+        await update.message.reply_text("⚠️ Day must be between 1 and 28 (to be safe for short months).")
+        return
+    if not add_item(telegram_id, name, amount, day):
+        await update.message.reply_text(f"⚠️ A recurring item named '{name}' already exists.")
+        return
+    await update.message.reply_text(
+        f"✅ Added: {name.capitalize()} RM{amount:.2f} on day {day} of every month"
+    )
+
+
+async def list_recurring(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    items = get_user_items(telegram_id)
+    if not items:
+        await update.message.reply_text("No recurring expenses set. Use /addrecurring to add one.")
+        return
+    lines = ["📋 Your Recurring Expenses:"]
+    for i, item in enumerate(items, 1):
+        lines.append(f"{i}. {item['name'].capitalize()} — RM{item['amount']:.2f} (day {item['day']})")
+    utc_h, utc_m = map(int, get_log_time(telegram_id).split(":"))
+    myt_hour = (utc_h + 8) % 24
+    period = "AM" if myt_hour < 12 else "PM"
+    display_hour = myt_hour % 12 or 12
+    lines.append(f"⏰ Auto-logs at {display_hour}:{utc_m:02d} {period} MYT")
+    await update.message.reply_text("\n".join(lines))
+
+
+async def del_recurring(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    if not context.args:
+        await update.message.reply_text("Usage: /delrecurring <name>")
+        return
+    name = context.args[0]
+    if not remove_item(telegram_id, name):
+        await update.message.reply_text(f"⚠️ No recurring item named '{name}' found.")
+        return
+    await update.message.reply_text(f"✅ Removed: {name.capitalize()}")
+
+
+def schedule_recurring_job(job_queue, telegram_id: int):
+    """(Re)schedule the daily recurring-expense check for one user."""
+    for job in job_queue.get_jobs_by_name(f"recurring_{telegram_id}"):
+        job.schedule_removal()
+    utc_h, utc_m = map(int, get_log_time(telegram_id).split(":"))
+    job_queue.run_daily(
+        run_recurring_check,
+        time=dtime(hour=utc_h, minute=utc_m),
+        data=telegram_id,
+        name=f"recurring_{telegram_id}"
+    )
+
+
+async def set_recurring_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    if not context.args:
+        await update.message.reply_text("Usage: /setrecurringtime <HH:MM>\nExample: /setrecurringtime 09:00")
+        return
+    try:
+        myt_h, myt_m = map(int, context.args[0].split(":"))
+        assert 0 <= myt_h <= 23 and 0 <= myt_m <= 59
+    except (ValueError, AssertionError):
+        await update.message.reply_text("⚠️ Invalid time. Use HH:MM format, e.g. 09:00")
+        return
+    utc_h = (myt_h - 8) % 24
+    set_log_time(telegram_id, f"{utc_h:02d}:{myt_m:02d}")
+    schedule_recurring_job(context.job_queue, telegram_id)
+    period = "AM" if myt_h < 12 else "PM"
+    display_hour = myt_h % 12 or 12
+    await update.message.reply_text(f"✅ Auto-log time set to {display_hour}:{myt_m:02d} {period} MYT")
+
+
+async def run_recurring_check(context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = context.job.data
+    user_info = get_user(telegram_id)
+    if not user_info or not user_info.get("approved") or not user_info.get("sheet_id"):
+        return
+
+    today = _myt_now()
+    today_day = today.day
+    target_date = today.strftime("%Y-%m-%d")
+
+    items = [item for item in get_user_items(telegram_id) if item["day"] == today_day]
+    if not items:
+        return
+
+    remarks = ", ".join(f"{item['name']}({item['amount']})" for item in items)
+    total_amount = round(sum(item["amount"] for item in items), 2)
+    parsed = {"other": total_amount, "remarks": remarks}
+
+    try:
+        save_expense(user_info["sheet_id"], parsed, target_date, {"other": "add"})
+    except Exception as e:
+        logger.error(f"Recurring auto-log failed for {telegram_id}: {e}", exc_info=True)
+        return
+
+    if len(items) == 1:
+        item = items[0]
+        text = f"✅ Auto-logged: {item['name']} RM{item['amount']:.2f}"
+    else:
+        lines = ["✅ Auto-logged today:"]
+        lines += [f"• {item['name']}: RM{item['amount']:.2f}" for item in items]
+        text = "\n".join(lines)
+
+    await context.bot.send_message(chat_id=telegram_id, text=text)
+
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
@@ -668,8 +934,18 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("guide", guide))
     app.add_handler(CommandHandler("setsheet", set_sheet))
     app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("addrecurring", add_recurring))
+    app.add_handler(CommandHandler("listrecurring", list_recurring))
+    app.add_handler(CommandHandler("delrecurring", del_recurring))
+    app.add_handler(CommandHandler("setrecurringtime", set_recurring_time))
+    app.add_handler(CommandHandler("model", model_command))
+    app.add_handler(CommandHandler("undo", undo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(CallbackQueryHandler(handle_callback))
+
+    for uid, info in get_all_users().items():
+        if info.get("approved"):
+            schedule_recurring_job(app.job_queue, int(uid))
 
     print("🤖 Bot is running...")
     app.run_polling()

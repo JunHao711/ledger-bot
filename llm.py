@@ -1,12 +1,28 @@
 from openai import OpenAI
+from dotenv import set_key
 from config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL, LLM_MODEL
 from datetime import datetime, timedelta
 import json
+import os
+
+# .env overrides config.py's default so /model switches survive a restart
+LLM_MODEL = os.getenv("LLM_MODEL", LLM_MODEL)
 
 client = OpenAI(
     api_key=OPENROUTER_API_KEY,
     base_url=OPENROUTER_BASE_URL
 )
+
+
+def switch_model(new_model: str):
+    """Switch the active LLM model, persisting the choice to .env."""
+    global LLM_MODEL, client
+    LLM_MODEL = new_model
+    client = OpenAI(
+        api_key=OPENROUTER_API_KEY,
+        base_url=OPENROUTER_BASE_URL
+    )
+    set_key(".env", "LLM_MODEL", new_model)
 
 SYSTEM_PROMPT = """You are an expense tracking assistant. Today is {today}.
 
@@ -138,7 +154,7 @@ def get_prompt() -> str:
     )
 
 
-def parse_expense(user_message: str) -> dict | None:
+def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
     try:
         response = client.chat.completions.create(
             model=LLM_MODEL,
@@ -149,6 +165,14 @@ def parse_expense(user_message: str) -> dict | None:
             max_tokens=400,
             temperature=0
         )
+
+        usage = None
+        if response.usage:
+            usage = {
+                "prompt": response.usage.prompt_tokens,
+                "completion": response.usage.completion_tokens,
+                "total": response.usage.total_tokens
+            }
 
         raw = response.choices[0].message.content.strip()
         print(f"LLM: {raw}")
@@ -190,8 +214,8 @@ def parse_expense(user_message: str) -> dict | None:
             except ValueError:
                 parsed["month"] = datetime.now().strftime("%Y-%m")
 
-        return parsed
+        return parsed, usage
 
     except Exception as e:
         print(f"LLM error: {e}")
-        return None
+        return None, None
