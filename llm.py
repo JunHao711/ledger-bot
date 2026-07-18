@@ -1,7 +1,7 @@
 from openai import OpenAI
 from dotenv import set_key
 from config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL, LLM_MODEL
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import os
 
@@ -25,11 +25,18 @@ def switch_model(new_model: str):
     set_key(".env", "LLM_MODEL", new_model)
 
 SYSTEM_PROMPT = """You are an expense tracking assistant. Today is {today}.
+Current Malaysia time: {current_time_myt} MYT
+
+Time awareness rules:
+- Always use Malaysia time (UTC+8) for date context
+- User preference: always default to today's date regardless of time —
+  user will explicitly state if they mean another date
+- "just had supper at 1am" = today, NOT yesterday
 
 Return ONLY a JSON object. No explanation, no markdown, no extra text.
 
 {{
-  "intent": "log" | "query" | "edit" | "delete" | "monthly_query" | "chat",
+  "intent": "log" | "query" | "edit" | "delete" | "monthly_query" | "chat" | "reminder",
   "target_date": "YYYY-MM-DD",
   "month": "YYYY-MM",
   "breakfast": number or null,
@@ -40,7 +47,9 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   "edit_field": "breakfast"|"lunch"|"dinner"|"other"|"remarks" or null,
   "edit_value": number or null,
   "delete_scope": "field"|"row" or null,
-  "chat_reply": "string" or null
+  "chat_reply": "string" or null,
+  "reminder_description": "string" or null,
+  "reminder_date": "YYYY-MM-DD" or null
 }}
 
 ── INTENT RULES ─────────────────────────────────────────
@@ -50,6 +59,12 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
 - "delete"        = removing an entry
 - "monthly_query" = asking about monthly total, summary, analysis, insight
 - "chat"          = greeting, thanks, casual conversation, anything not expense related
+- "reminder"      = user asks to be REMINDED of something on a future date
+                    ("remind me June 30 pay water bill", "提醒我7月1号交房租")
+                    Only use when the user explicitly asks for a reminder.
+                    Set reminder_description (the thing to do, no "remind me" prefix)
+                    and reminder_date (resolved to YYYY-MM-DD, relative to {today}).
+                    For every OTHER intent, reminder_description and reminder_date are null.
 
 ── DATE RULES ───────────────────────────────────────────
 - today = {today}
@@ -131,26 +146,41 @@ Input: "delete my lunch today"
 Output: {{"intent":"delete","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":"lunch","edit_value":null,"delete_scope":"field","chat_reply":null}}
 
 Input: "lunch 15.6, dinner 19.75"
-Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":15.6,"dinner":19.75,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":15.6,"dinner":19.75,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":null,"reminder_date":null}}
+
+Input: "remind me June 30 pay water bill"
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"pay water bill","reminder_date":"{year}-06-30"}}
+
+Input: "提醒我7月1号交房租"
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交房租","reminder_date":"{year}-07-01"}}
 
 """
 
 
+MYT = timezone(timedelta(hours=8))
+
+
+def myt_now() -> datetime:
+    return datetime.now(MYT)
+
+
 def get_prompt() -> str:
-    today = datetime.now().strftime("%Y-%m-%d")
-    yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-    current_month = datetime.now().strftime("%Y-%m")
-    first_day_last_month = (datetime.now().replace(day=1) - timedelta(days=1))
+    now = myt_now()
+    today = now.strftime("%Y-%m-%d")
+    yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    tomorrow = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+    current_month = now.strftime("%Y-%m")
+    first_day_last_month = (now.replace(day=1) - timedelta(days=1))
     last_month = first_day_last_month.strftime("%Y-%m")
-    year = datetime.now().strftime("%Y")
+    year = now.strftime("%Y")
     return SYSTEM_PROMPT.format(
         today=today,
         yesterday=yesterday,
         tomorrow=tomorrow,
         current_month=current_month,
         last_month=last_month,
-        year=year
+        year=year,
+        current_time_myt=now.strftime("%H:%M")
     )
 
 
@@ -203,7 +233,7 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
                     parsed["target_date"], "%Y-%m-%d"
                 ).strftime("%Y-%m-%d")
             except ValueError:
-                parsed["target_date"] = datetime.now().strftime("%Y-%m-%d")
+                parsed["target_date"] = myt_now().strftime("%Y-%m-%d")
 
         # Normalize month
         if parsed.get("month"):
@@ -212,7 +242,7 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
                     parsed["month"], "%Y-%m"
                 ).strftime("%Y-%m")
             except ValueError:
-                parsed["month"] = datetime.now().strftime("%Y-%m")
+                parsed["month"] = myt_now().strftime("%Y-%m")
 
         return parsed, usage
 

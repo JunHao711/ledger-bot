@@ -21,10 +21,14 @@ from parser import (
     fmt_field, format_monthly_summary, date_label
 )
 from recurring import get_user_items, add_item, remove_item, get_log_time, set_log_time
+from reminders import (
+    add_reminder, list_reminders, delete_reminder, check_and_fire_reminders
+)
+from lunar import check_lunar_reminders
 import asyncio
 import logging
 import os
-from datetime import datetime as dt, timedelta, time as dtime
+from datetime import datetime as dt, timedelta, time as dtime, date as ddate
 
 # ── Session store ─────────────────────────────────────────────────────────────
 # { telegram_id: { "parsed", "sheet_id", "target_date", "existing", "conflicts", "resolved" } }
@@ -298,6 +302,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if intent == "chat":
         reply = parsed.get("chat_reply") or "😊 I'm here! Just tell me your expenses or ask about your spending."
         await update.message.reply_text(reply)
+        return
+
+    # ── REMINDER ──
+    if intent == "reminder":
+        await update.message.reply_text(
+            _set_reminder(telegram_id, parsed.get("reminder_description"),
+                          parsed.get("reminder_date")),
+            parse_mode="Markdown"
+        )
         return
 
     # ── MONTHLY QUERY ──
@@ -782,10 +795,103 @@ async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"↩️ Undone your last save for {date_label(action['target_date'])}.")
 
 
+# ── Custom reminders ──────────────────────────────────────────────────────────
+
+def _pretty(d: ddate) -> str:
+    return f"{d.strftime('%B')} {d.day}"
+
+
+def _set_reminder(telegram_id: int, description, date_str) -> str:
+    """Shared by the LLM 'reminder' intent and /remind. Returns the reply text."""
+    if not description or not date_str:
+        return "⚠️ Please tell me *what* and *when*.\n请告诉我提醒内容和日期。\n例 / e.g. `/remind 2026-06-30 pay water bill`"
+    try:
+        target = ddate.fromisoformat(date_str)
+    except ValueError:
+        return "⚠️ Invalid date. Use YYYY-MM-DD.\n日期格式错误，请用 YYYY-MM-DD。"
+    today = _myt_now().date()
+    if target <= today:
+        return "⚠️ That date is not in the future.\n该日期不是未来日期。"
+
+    add_reminder(telegram_id, description, date_str)
+    heads = [_pretty(target - timedelta(days=n)) for n in (3, 1) if target - timedelta(days=n) > today]
+    when = " and ".join(heads) if heads else "as soon as it is due"
+    return (
+        f"✅ Reminder set: *{description}* on {_pretty(target)}\n"
+        f"I'll remind you on {when}.\n\n"
+        f"✅ 提醒已设置：*{description}*（{target.month}月{target.day}日）\n"
+        f"我会提前提醒你。"
+    )
+
+
+async def remind(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    if len(context.args) < 2:
+        await update.message.reply_text("Usage: /remind <YYYY-MM-DD> <description>\nExample: /remind 2026-06-30 pay water bill")
+        return
+    await update.message.reply_text(
+        _set_reminder(telegram_id, " ".join(context.args[1:]), context.args[0]),
+        parse_mode="Markdown"
+    )
+
+
+async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    today = _myt_now().date()
+    # ponytail: filter expired here rather than purging — purging also flips the
+    # notified flags, which would silently swallow reminders due today.
+    items = [r for r in list_reminders(telegram_id) if ddate.fromisoformat(r["date"]) >= today]
+    if not items:
+        await update.message.reply_text("No reminders set. Use /remind to add one.\n还没有设置提醒。用 /remind 添加。")
+        return
+    lines = ["📋 Your Reminders / 你的提醒:\n"]
+    for i, r in enumerate(items, 1):
+        target = ddate.fromisoformat(r["date"])
+        days = (target - today).days
+        left = "today" if days == 0 else ("tomorrow" if days == 1 else f"in {days} days")
+        lines.append(f"{i}. {r['description']} — {_pretty(target)} ({left})")
+        heads = [_pretty(target - timedelta(days=n)) for n in (3, 1) if target - timedelta(days=n) > today]
+        if heads:
+            lines.append(f"   ⏰ Reminders: {', '.join(heads)}")
+    await update.message.reply_text("\n".join(lines))
+
+
+async def del_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    if not context.args:
+        await update.message.reply_text("Usage: /delreminder <number>\nSee numbers with /listreminders")
+        return
+    if not delete_reminder(telegram_id, context.args[0]):
+        await update.message.reply_text("⚠️ No reminder with that number.\n找不到该编号的提醒。")
+        return
+    await update.message.reply_text("✅ Reminder deleted. / 提醒已删除。")
+
+
+async def run_daily_reminders(context: ContextTypes.DEFAULT_TYPE):
+    """One global job: lunar reminders for everyone + each user's own reminders."""
+    today = _myt_now().date()
+    approved = [int(uid) for uid, info in get_all_users().items() if info.get("approved")]
+    outbox = check_lunar_reminders(today, approved) + check_and_fire_reminders(today)
+    for telegram_id, text in outbox:
+        try:
+            await context.bot.send_message(chat_id=telegram_id, text=text)
+        except Exception as e:
+            logger.error(f"Reminder send failed for {telegram_id}: {e}", exc_info=True)
+
+
 # ── Recurring expenses ────────────────────────────────────────────────────────
 
 def _myt_now() -> dt:
-    return dt.utcnow() + timedelta(hours=8)
+    return llm.myt_now()  # single source of MYT truth (llm.py)
 
 
 async def add_recurring(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -940,12 +1046,21 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("setrecurringtime", set_recurring_time))
     app.add_handler(CommandHandler("model", model_command))
     app.add_handler(CommandHandler("undo", undo))
+    app.add_handler(CommandHandler("remind", remind))
+    app.add_handler(CommandHandler("listreminders", show_reminders))
+    app.add_handler(CommandHandler("reminders", show_reminders))
+    app.add_handler(CommandHandler("delreminder", del_reminder))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(CallbackQueryHandler(handle_callback))
 
     for uid, info in get_all_users().items():
         if info.get("approved"):
             schedule_recurring_job(app.job_queue, int(uid))
+
+    # Lunar + custom reminders: one global job at 01:00 UTC = 9am MYT.
+    # ponytail: global rather than folded into the per-user recurring job — that one
+    # is only scheduled for users with a linked sheet, and reminders don't need one.
+    app.job_queue.run_daily(run_daily_reminders, time=dtime(hour=1), name="daily_reminders")
 
     print("🤖 Bot is running...")
     app.run_polling()
