@@ -4,6 +4,7 @@ from config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL, LLM_MODEL
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 
 # .env overrides config.py's default so /model switches survive a restart
 LLM_MODEL = os.getenv("LLM_MODEL", LLM_MODEL)
@@ -89,6 +90,13 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
 ── REMARKS RULES ────────────────────────────────────────
 - For non-meal expenses, put description in remarks: GYM(108), Grab(12)
 - Multiple others: GYM(108), Grab(12), Gift(50)
+- MANDATORY: every single item in remarks MUST include its own amount in
+  parentheses — Name(amount) — even if there's only one item and even if
+  the amount appeared BEFORE the name in the input (e.g. "175 zinc+mag" or
+  "除毛278" both → 除毛(278) / zinc+mag(175)). NEVER write a bare item name
+  with no amount.
+- Item names may contain spaces or symbols (zinc+mag, 剪头发) — keep the
+  whole name intact before the "(amount)" suffix.
 - Keep remarks concise
 
 ── DELETE RULES ─────────────────────────────────────────
@@ -120,6 +128,12 @@ Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","brea
 
 Input: "昨天忘记记了，午餐麦当劳23块"
 Output: {{"intent":"log","target_date":"{yesterday}","month":"{current_month}","breakfast":null,"lunch":23,"dinner":null,"other":null,"remarks":"昨天忘记记了","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "175 zinc+mag"
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":175,"remarks":"zinc+mag(175)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "昨天 除毛278"
+Output: {{"intent":"log","target_date":"{yesterday}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":278,"remarks":"除毛(278)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 
 Input: "how much today?"
 Output: {{"intent":"query","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
@@ -184,6 +198,39 @@ def get_prompt() -> str:
     )
 
 
+def _fix_remarks_amounts(remarks: str, other) -> str:
+    """Deterministically backfill missing (amount) tags the LLM dropped.
+
+    Trusts "other" (a plain number) as ground truth, not the model's
+    free-text remarks. Only auto-fixes when the missing amount is
+    unambiguous: a single item, or all-but-one item already tagged.
+    """
+    if not remarks or other in (None, 0):
+        return remarks
+
+    items = [i.strip() for i in remarks.split(",") if i.strip()]
+    tagged = [i for i in items if re.search(r"\(\s*[\d.]+\s*\)\s*$", i)]
+    untagged = [i for i in items if i not in tagged]
+
+    if not untagged:
+        return remarks
+
+    if len(untagged) == 1 and not tagged:
+        # single bare item — its amount must be the whole "other" total
+        items[items.index(untagged[0])] = f"{untagged[0]}({other})"
+    elif len(untagged) == 1 and tagged:
+        known_sum = sum(float(re.search(r"\(\s*([\d.]+)\s*\)\s*$", t).group(1)) for t in tagged)
+        remainder = round(float(other) - known_sum, 2)
+        if remainder > 0:
+            items[items.index(untagged[0])] = f"{untagged[0]}({remainder})"
+        else:
+            print(f"Remarks fixup: can't infer amount for '{untagged[0]}' (remainder={remainder})")
+    else:
+        print(f"Remarks fixup: multiple untagged items, can't disambiguate: {untagged}")
+
+    return ", ".join(items)
+
+
 def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
     try:
         response = client.chat.completions.create(
@@ -225,6 +272,9 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
             raw = raw[start:end]
 
         parsed = json.loads(raw)
+
+        if parsed.get("remarks"):
+            parsed["remarks"] = _fix_remarks_amounts(parsed["remarks"], parsed.get("other"))
 
         # Normalize date
         if parsed.get("target_date"):
