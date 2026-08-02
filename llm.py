@@ -97,6 +97,12 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   with no amount.
 - Item names may contain spaces or symbols (zinc+mag, 剪头发) — keep the
   whole name intact before the "(amount)" suffix.
+- If the user names a specific food/item for a MEAL (breakfast/lunch/dinner),
+  ALSO add it to remarks tagged with the meal, so we can review what was
+  eaten later: "Lunch:nasi lemak(8)", "Dinner:mamak(15)". Combine with other
+  items freely: "Lunch:nasi lemak(8), GYM(108)".
+- If a meal amount is given with no food name (just "lunch 8"), don't
+  fabricate a name — leave that meal out of remarks entirely.
 - Keep remarks concise
 
 ── DELETE RULES ─────────────────────────────────────────
@@ -115,7 +121,7 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
 ── EXAMPLES ─────────────────────────────────────────────
 
 Input: "lunch nasi lemak 8, dinner mamak 15"
-Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":8,"dinner":15,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":8,"dinner":15,"other":null,"remarks":"Lunch:nasi lemak(8), Dinner:mamak(15)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 
 Input: "grab to work 12, gym 108"
 Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":120,"remarks":"Grab(12), GYM(108)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}

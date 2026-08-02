@@ -436,11 +436,19 @@ def delete_row_data(spreadsheet_id: str, target_date: str):
         }]}
     ).execute()
 
-def get_month_summary(spreadsheet_id: str, month: str) -> dict:
+def _prev_month(month: str) -> str:
+    y, m = map(int, month.split("-"))
+    y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return f"{y:04d}-{m:02d}"
+
+
+def get_month_summary(spreadsheet_id: str, month: str, _compare: bool = True) -> dict:
     """
     Read entire month tab and return summary data.
     month format: YYYY-MM
     """
+    import re
+
     sheets, _ = get_services()
 
     # Build tab name from month
@@ -467,7 +475,19 @@ def get_month_summary(spreadsheet_id: str, month: str) -> dict:
     total_other = 0.0
     days_logged = 0
     most_expensive_day = {"date": None, "total": 0.0}
-    other_categories = {}  # { "Grab": 120.0, "GYM": 108.0 }
+    other_categories = {}       # { "grab": {"label": "Grab", "amount": 120.0} }
+    meal_categories = {"breakfast": {}, "lunch": {}, "dinner": {}}
+    weekday_totals = {i: 0.0 for i in range(7)}   # 0=Mon .. 6=Sun
+    weekday_days = {i: 0 for i in range(7)}
+
+    def bucket(store: dict, name: str, amount: float):
+        key = name.strip().lower()
+        if not key:
+            return
+        entry = store.setdefault(key, {"label": name.strip(), "amount": 0.0})
+        entry["amount"] += amount
+
+    meal_prefix = {"lunch": "lunch", "dinner": "dinner", "breakfast": "breakfast"}
 
     for row in rows:
         if not row or str(row[0]).upper() == "TOTAL":
@@ -476,11 +496,15 @@ def get_month_summary(spreadsheet_id: str, month: str) -> dict:
         raw_date = row[0] if len(row) > 0 else ""
         if isinstance(raw_date, int):
             # Convert Excel serial date to string
-            from datetime import date as date_type
             excel_epoch = datetime(1899, 12, 30)
-            date = (excel_epoch + timedelta(days=raw_date)).strftime("%Y-%m-%d")
+            dt = excel_epoch + timedelta(days=raw_date)
         else:
-            date = str(raw_date)
+            try:
+                dt = datetime.strptime(str(raw_date), "%Y-%m-%d")
+            except ValueError:
+                dt = None
+        date = dt.strftime("%Y-%m-%d") if dt else str(raw_date)
+
         breakfast = safe_float(row[1]) if len(row) > 1 else 0.0
         lunch = safe_float(row[2]) if len(row) > 2 else 0.0
         dinner = safe_float(row[3]) if len(row) > 3 else 0.0
@@ -497,25 +521,76 @@ def get_month_summary(spreadsheet_id: str, month: str) -> dict:
         total_dinner += dinner
         total_other += other
 
+        if dt:
+            wd = dt.weekday()
+            weekday_totals[wd] += day_total
+            weekday_days[wd] += 1
+
         # Track most expensive day
         if day_total > most_expensive_day["total"]:
             most_expensive_day = {"date": date, "total": day_total}
 
-        # Parse other categories from remarks
-        # Format: "Grab(12), GYM(108)"
+        # Parse categories from remarks: "Name(amount)" or "Lunch:Name(amount)"
         if remarks:
-            import re
             matches = re.findall(r'([^\(,，]+)\(([0-9.]+)\)', str(remarks))
-            for name, amount in matches:
-                name = name.strip()
-                if name:
-                    other_categories[name] = other_categories.get(name, 0.0) + float(amount)
+            for raw_name, amount in matches:
+                raw_name = raw_name.strip()
+                amount = float(amount)
+                meal_key = None
+                if ":" in raw_name:
+                    prefix, _, rest = raw_name.partition(":")
+                    if prefix.strip().lower() in meal_prefix:
+                        meal_key = meal_prefix[prefix.strip().lower()]
+                        raw_name = rest.strip()
+                if meal_key:
+                    bucket(meal_categories[meal_key], raw_name, amount)
+                elif raw_name:
+                    bucket(other_categories, raw_name, amount)
 
     grand_total = total_breakfast + total_lunch + total_dinner + total_other
     avg_daily = round(grand_total / days_logged, 2) if days_logged > 0 else 0.0
 
-    # Sort other categories by amount
-    sorted_others = sorted(other_categories.items(), key=lambda x: x[1], reverse=True)
+    # Sort other categories by amount, keep top 5 + a rolled-up remainder
+    sorted_others_all = sorted(other_categories.values(), key=lambda x: x["amount"], reverse=True)
+    sorted_others = [(e["label"], round(e["amount"], 2)) for e in sorted_others_all[:5]]
+    remainder_items = sorted_others_all[5:]
+    other_remainder = None
+    if remainder_items:
+        other_remainder = {
+            "count": len(remainder_items),
+            "amount": round(sum(e["amount"] for e in remainder_items), 2)
+        }
+
+    # Reconciliation: does the sum of tagged "other" items match total_other?
+    tagged_other_sum = round(sum(e["amount"] for e in other_categories.values()), 2)
+    unaccounted_other = round(total_other - tagged_other_sum, 2)
+    if abs(unaccounted_other) < 0.01:
+        unaccounted_other = 0.0
+
+    meal_top = {
+        meal: sorted(
+            ((e["label"], round(e["amount"], 2)) for e in meal_categories[meal].values()),
+            key=lambda x: x[1], reverse=True
+        )[:3]
+        for meal in meal_categories
+    }
+
+    # Weekday pattern: average spend per weekday actually logged
+    weekday_avg = {
+        i: round(weekday_totals[i] / weekday_days[i], 2) if weekday_days[i] else 0.0
+        for i in range(7)
+    }
+    busiest_weekday = max(weekday_avg.items(), key=lambda x: x[1]) if any(weekday_avg.values()) else None
+
+    # Month-over-month comparison (skip recursion when called just for comparison)
+    mom = None
+    if _compare:
+        prev = get_month_summary(spreadsheet_id, _prev_month(month), _compare=False)
+        if not prev.get("error") and prev.get("grand_total"):
+            prev_total = prev["grand_total"]
+            delta = round(grand_total - prev_total, 2)
+            pct = round(delta / prev_total * 100, 1) if prev_total else None
+            mom = {"prev_month": prev["month"], "prev_total": prev_total, "delta": delta, "pct": pct}
 
     return {
         "tab_name": tab_name,
@@ -529,6 +604,12 @@ def get_month_summary(spreadsheet_id: str, month: str) -> dict:
         "avg_daily": avg_daily,
         "most_expensive_day": most_expensive_day,
         "other_categories": sorted_others,
+        "other_remainder": other_remainder,
+        "unaccounted_other": unaccounted_other,
+        "meal_top": meal_top,
+        "weekday_avg": weekday_avg,
+        "busiest_weekday": busiest_weekday,
+        "month_over_month": mom,
         "error": None
     }
 

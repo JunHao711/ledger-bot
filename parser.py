@@ -242,6 +242,13 @@ def format_monthly_summary(summary: dict) -> str:
     avg = summary["avg_daily"]
     expensive = summary["most_expensive_day"]
     others = summary["other_categories"]
+    other_remainder = summary.get("other_remainder")
+    unaccounted_other = summary.get("unaccounted_other", 0.0)
+    meal_top = summary.get("meal_top", {})
+    busiest_weekday = summary.get("busiest_weekday")
+    mom = summary.get("month_over_month")
+
+    WEEKDAY_NAMES = ["Mon/周一", "Tue/周二", "Wed/周三", "Thu/周四", "Fri/周五", "Sat/周六", "Sun/周日"]
 
     # Meal percentage breakdown
     meal_total = breakfast + lunch + dinner
@@ -255,6 +262,15 @@ def format_monthly_summary(summary: dict) -> str:
         f"💰 *Total Spent / 总花费:* {fmt_rm(grand_total)}",
         f"📅 *Days Logged / 记录天数:* {days} days",
         f"📈 *Daily Average / 日均花费:* {fmt_rm(avg)}",
+    ]
+
+    # Month-over-month comparison
+    if mom:
+        arrow = "🔺" if mom["delta"] > 0 else ("🔻" if mom["delta"] < 0 else "➖")
+        pct_str = f", {mom['pct']:+.1f}%" if mom["pct"] is not None else ""
+        lines.append(f"{arrow} *vs Last Month / 环比上月:* {fmt_rm(mom['prev_total'])} → {fmt_rm(grand_total)} ({mom['delta']:+.2f}{pct_str})")
+
+    lines += [
         "",
         "🍽️ *Meal Breakdown / 餐食明细:*",
         f"  🌅 Breakfast / 早餐:  {fmt_rm(breakfast)} ({pct(breakfast, grand_total)})",
@@ -262,6 +278,17 @@ def format_monthly_summary(summary: dict) -> str:
         f"  🌙 Dinner / 晚餐:    {fmt_rm(dinner)} ({pct(dinner, grand_total)})",
         f"  🧾 Other / 其他:     {fmt_rm(other)} ({pct(other, grand_total)})",
     ]
+
+    # Per-meal top items
+    meal_labels = {"breakfast": "🌅 Breakfast/早餐", "lunch": "☀️ Lunch/午餐", "dinner": "🌙 Dinner/晚餐"}
+    meal_lines = []
+    for key, label in meal_labels.items():
+        items = meal_top.get(key)
+        if items:
+            top_str = ", ".join(f"{name}({fmt_rm(amt)})" for name, amt in items)
+            meal_lines.append(f"  {label}: {top_str}")
+    if meal_lines:
+        lines += ["", "🍴 *What You Ate / 吃了什么:*"] + meal_lines
 
     # Most expensive day
     if expensive["date"]:
@@ -275,14 +302,32 @@ def format_monthly_summary(summary: dict) -> str:
             f"  {exp_date} — {fmt_rm(expensive['total'])}",
         ]
 
+    # Weekday pattern
+    if busiest_weekday and busiest_weekday[1] > 0:
+        idx, avg_amt = busiest_weekday
+        lines += [
+            "",
+            "📆 *Spending by Weekday / 按星期消费:*",
+            f"  Highest avg / 平均最高: {WEEKDAY_NAMES[idx]} — {fmt_rm(avg_amt)}/day",
+        ]
+
     # Top other categories
     if others:
         lines += [
             "",
             "🧾 *Top Other Expenses / 其他主要开销:*",
         ]
-        for name, amount in others[:5]:  # Top 5
+        for name, amount in others:
             lines.append(f"  • {name}: {fmt_rm(amount)}")
+        if other_remainder:
+            lines.append(f"  • +{other_remainder['count']} more / 其余{other_remainder['count']}项: {fmt_rm(other_remainder['amount'])}")
+
+    if unaccounted_other:
+        lines += [
+            "",
+            f"⚠️ *Unaccounted Other / 未分类金额:* {fmt_rm(unaccounted_other)}",
+            f"  (some 'other' entries are missing item tags — check the sheet)",
+        ]
 
     # Insight
     lines += ["", "💡 *Insight / 分析:*"]
