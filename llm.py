@@ -86,6 +86,11 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
 - "23块" or "RM23" = 23
 - ALWAYS preserve decimal places exactly as stated — 15.6 = 15.6 NOT 16, 19.75 = 19.75 NOT 20
 - Non-meal expenses (grab, gym, shopee, netflix, 按摩, etc) go into "other"
+- If ONE meal keyword (breakfast/lunch/dinner/早餐/午餐/晚餐) is followed by two
+  or more numbers joined by "+", ",", or "、" with no other meal/item keyword
+  in between, those are multiple items of that SAME meal — SUM them into
+  that one meal field. Do NOT split them into "other".
+  e.g. "晚餐 13 + 17.5 + 17.8" → dinner=48.3 (NOT other)
 
 ── REMARKS RULES ────────────────────────────────────────
 - For non-meal expenses, put description in remarks: GYM(108), Grab(12)
@@ -134,6 +139,9 @@ Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","brea
 
 Input: "昨天忘记记了，午餐麦当劳23块"
 Output: {{"intent":"log","target_date":"{yesterday}","month":"{current_month}","breakfast":null,"lunch":23,"dinner":null,"other":null,"remarks":"昨天忘记记了","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
+
+Input: "晚餐 13 + 17.5 + 17.8"
+Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":48.3,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}
 
 Input: "175 zinc+mag"
 Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":175,"remarks":"zinc+mag(175)","edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null}}

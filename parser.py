@@ -35,17 +35,23 @@ def fmt_field(name: str) -> str:
 
 
 def date_label(target_date: str) -> str:
-    from datetime import datetime, timedelta
-    today = datetime.now().strftime("%Y-%m-%d")
-    yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+    from datetime import timedelta
+    from llm import myt_now
+    now = myt_now()
+    today = now.strftime("%Y-%m-%d")
+    yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    tomorrow = (now + timedelta(days=1)).strftime("%Y-%m-%d")
     if target_date == today:
-        return "Today"
+        return f"Today ({now.strftime('%d %b, %a')})"
     elif target_date == yesterday:
-        return "Yesterday"
+        return f"Yesterday ({(now - timedelta(days=1)).strftime('%d %b, %a')})"
     elif target_date == tomorrow:
-        return "Tomorrow"
-    return target_date
+        return f"Tomorrow ({(now + timedelta(days=1)).strftime('%d %b, %a')})"
+    try:
+        dt = datetime.strptime(target_date, "%Y-%m-%d")
+        return dt.strftime("%d %b, %a")
+    except (ValueError, TypeError):
+        return target_date
 
 
 def format_confirmation(parsed: dict, existing: dict, conflicts: list, target_date: str, resolved: dict = None) -> str:

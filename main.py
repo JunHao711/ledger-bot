@@ -464,34 +464,23 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target_date = session_data["target_date"]
         sheet_id = session_data["sheet_id"]
 
-        from datetime import datetime, timedelta
-        today = datetime.now().strftime("%Y-%m-%d")
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-        if target_date == today:
-            date_label = "Today"
-        elif target_date == yesterday:
-            date_label = "Yesterday"
-        elif target_date == tomorrow:
-            date_label = "Tomorrow"
-        else:
-            date_label = target_date
+        day_label = date_label(target_date)
 
         # Instant confirmation
         if scope == "row" or not field:
-            await query.edit_message_text(f"🗑️ *Deleting all expenses for {date_label}...*", parse_mode="Markdown")
+            await query.edit_message_text(f"🗑️ *Deleting all expenses for {day_label}...*", parse_mode="Markdown")
         else:
-            await query.edit_message_text(f"🗑️ *Deleting {fmt_field(field)} for {date_label}...*", parse_mode="Markdown")
+            await query.edit_message_text(f"🗑️ *Deleting {fmt_field(field)} for {day_label}...*", parse_mode="Markdown")
 
         # Delete in background
         async def delete_in_background():
             try:
                 if scope == "row" or not field:
                     delete_row_data(sheet_id, target_date)
-                    await query.edit_message_text(f"🗑️ *Deleted all expenses for {date_label}.*", parse_mode="Markdown")
+                    await query.edit_message_text(f"🗑️ *Deleted all expenses for {day_label}.*", parse_mode="Markdown")
                 else:
                     delete_field(sheet_id, target_date, field)
-                    await query.edit_message_text(f"🗑️ *Deleted {fmt_field(field)} for {date_label}.*", parse_mode="Markdown")
+                    await query.edit_message_text(f"🗑️ *Deleted {fmt_field(field)} for {day_label}.*", parse_mode="Markdown")
             except Exception as e:
                 print(f"Background delete error: {e}")
                 await context.bot.send_message(
