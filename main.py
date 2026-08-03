@@ -24,6 +24,9 @@ from recurring import get_user_items, add_item, remove_item, get_log_time, set_l
 from reminders import (
     add_reminder, list_reminders, delete_reminder, check_and_fire_reminders
 )
+from weekly_reminders import (
+    add_weekly_reminder, list_weekly_reminders, delete_weekly_reminder, load_all as load_all_weekly_reminders
+)
 from lunar import check_lunar_reminders
 import asyncio
 import logging
@@ -313,6 +316,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    # ── RECURRING (WEEKLY) REMINDER ──
+    if intent == "recurring_reminder":
+        await update.message.reply_text(
+            _set_weekly_reminder(
+                telegram_id, parsed.get("reminder_description"),
+                parsed.get("reminder_weekdays"), parsed.get("reminder_time"),
+                context.job_queue
+            ),
+            parse_mode="Markdown"
+        )
+        return
+
     # ── MONTHLY QUERY ──
     if intent == "monthly_query":
         month = parsed.get("month") or dt.now().strftime("%Y-%m")
@@ -320,6 +335,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             summary = get_month_summary(sheet_id, month)
             text = format_monthly_summary(summary)
+            if not summary.get("error"):
+                insight = llm.get_financial_insight(summary)
+                if insight:
+                    text += f"\n\n🧑‍💼 *Financial Advisor / 理财建议:*\n{insight}"
             await processing_msg.edit_text(text, parse_mode="Markdown")
         except Exception as e:
             logger.error(f"Monthly summary error: {e}", exc_info=True)
@@ -865,6 +884,99 @@ async def del_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("✅ Reminder deleted. / 提醒已删除。")
 
 
+WEEKDAY_NAMES_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+WEEKDAY_NAMES_ZH = ["一", "二", "三", "四", "五", "六", "日"]
+
+
+def schedule_weekly_reminder_job(job_queue, telegram_id: int, reminder: dict):
+    """(Re)schedule one recurring weekly-reminder job."""
+    job_name = f"weekly_{telegram_id}_{reminder['id']}"
+    for job in job_queue.get_jobs_by_name(job_name):
+        job.schedule_removal()
+    job_queue.run_daily(
+        run_weekly_reminder,
+        time=dtime(hour=reminder["hour_utc"], minute=reminder["minute_utc"]),
+        days=tuple(reminder["weekdays"]),
+        data={"telegram_id": telegram_id, "message": reminder["message"]},
+        name=job_name
+    )
+
+
+async def run_weekly_reminder(context: ContextTypes.DEFAULT_TYPE):
+    data = context.job.data
+    try:
+        await context.bot.send_message(chat_id=data["telegram_id"], text=f"⏰ {data['message']}")
+    except Exception as e:
+        logger.error(f"Weekly reminder send failed for {data['telegram_id']}: {e}", exc_info=True)
+
+
+def _set_weekly_reminder(telegram_id: int, description, weekdays, time_str, job_queue) -> str:
+    """Shared by the LLM 'recurring_reminder' intent. Returns the reply text."""
+    if not description or not weekdays or not time_str:
+        return (
+            "⚠️ Please tell me *what*, *which days*, and *what time*.\n"
+            "请告诉我提醒内容、星期几和时间。\n"
+            "例 / e.g. `星期一到五早上9点半提醒我交Parking fee`"
+        )
+    try:
+        myt_h, myt_m = map(int, time_str.split(":"))
+        assert 0 <= myt_h <= 23 and 0 <= myt_m <= 59
+        weekdays = sorted(set(int(d) for d in weekdays))
+        assert weekdays and all(0 <= d <= 6 for d in weekdays)
+    except (ValueError, AssertionError, TypeError):
+        return "⚠️ Invalid time or weekdays.\n时间或星期几格式错误。"
+
+    utc_h = (myt_h - 8) % 24
+    rid = add_weekly_reminder(telegram_id, description, weekdays, utc_h, myt_m)
+    reminder = {"id": rid, "message": description, "weekdays": weekdays, "hour_utc": utc_h, "minute_utc": myt_m}
+    schedule_weekly_reminder_job(job_queue, telegram_id, reminder)
+
+    days_en = ", ".join(WEEKDAY_NAMES_EN[d] for d in weekdays)
+    days_zh = "、".join(WEEKDAY_NAMES_ZH[d] for d in weekdays)
+    period = "AM" if myt_h < 12 else "PM"
+    display_hour = myt_h % 12 or 12
+    return (
+        f"✅ Weekly reminder set: *{description}*\n"
+        f"Every {days_en} at {display_hour}:{myt_m:02d} {period} MYT\n\n"
+        f"✅ 每周提醒已设置：*{description}*\n"
+        f"每星期{days_zh} {myt_h:02d}:{myt_m:02d}（大马时间）"
+    )
+
+
+async def list_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    items = list_weekly_reminders(telegram_id)
+    if not items:
+        await update.message.reply_text("No weekly reminders set.\n还没有设置每周提醒。")
+        return
+    lines = ["📋 Your Weekly Reminders / 你的每周提醒:\n"]
+    for i, r in enumerate(items, 1):
+        myt_h = (r["hour_utc"] + 8) % 24
+        days = ", ".join(WEEKDAY_NAMES_EN[d] for d in r["weekdays"])
+        lines.append(f"{i}. {r['message']} — {days} {myt_h:02d}:{r['minute_utc']:02d} MYT")
+    await update.message.reply_text("\n".join(lines))
+
+
+async def del_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text("Usage: /delweekly <number>\nSee numbers with /listweekly")
+        return
+    removed = delete_weekly_reminder(telegram_id, int(context.args[0]))
+    if not removed:
+        await update.message.reply_text("⚠️ No weekly reminder with that number.\n找不到该编号的每周提醒。")
+        return
+    for job in context.job_queue.get_jobs_by_name(f"weekly_{telegram_id}_{removed['id']}"):
+        job.schedule_removal()
+    await update.message.reply_text("✅ Weekly reminder deleted. / 每周提醒已删除。")
+
+
 async def run_daily_reminders(context: ContextTypes.DEFAULT_TYPE):
     """One global job: lunar reminders for everyone + each user's own reminders."""
     today = _myt_now().date()
@@ -1039,12 +1151,18 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("listreminders", show_reminders))
     app.add_handler(CommandHandler("reminders", show_reminders))
     app.add_handler(CommandHandler("delreminder", del_reminder))
+    app.add_handler(CommandHandler("listweekly", list_weekly))
+    app.add_handler(CommandHandler("delweekly", del_weekly))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(CallbackQueryHandler(handle_callback))
 
     for uid, info in get_all_users().items():
         if info.get("approved"):
             schedule_recurring_job(app.job_queue, int(uid))
+
+    for uid, items in load_all_weekly_reminders().items():
+        for reminder in items:
+            schedule_weekly_reminder_job(app.job_queue, int(uid), reminder)
 
     # Lunar + custom reminders: one global job at 01:00 UTC = 9am MYT.
     # ponytail: global rather than folded into the per-user recurring job — that one

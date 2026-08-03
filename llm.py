@@ -37,7 +37,7 @@ Time awareness rules:
 Return ONLY a JSON object. No explanation, no markdown, no extra text.
 
 {{
-  "intent": "log" | "query" | "edit" | "delete" | "monthly_query" | "chat" | "reminder",
+  "intent": "log" | "query" | "edit" | "delete" | "monthly_query" | "chat" | "reminder" | "recurring_reminder",
   "target_date": "YYYY-MM-DD",
   "month": "YYYY-MM",
   "breakfast": number or null,
@@ -50,7 +50,9 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   "delete_scope": "field"|"row" or null,
   "chat_reply": "string" or null,
   "reminder_description": "string" or null,
-  "reminder_date": "YYYY-MM-DD" or null
+  "reminder_date": "YYYY-MM-DD" or null,
+  "reminder_weekdays": array of ints (0=Mon..6=Sun) or null,
+  "reminder_time": "HH:MM" (24h, MYT) or null
 }}
 
 ── INTENT RULES ─────────────────────────────────────────
@@ -60,12 +62,21 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
 - "delete"        = removing an entry
 - "monthly_query" = asking about monthly total, summary, analysis, insight
 - "chat"          = greeting, thanks, casual conversation, anything not expense related
-- "reminder"      = user asks to be REMINDED of something on a future date
+- "reminder"      = user asks to be REMINDED of something on a ONE-OFF future date
                     ("remind me June 30 pay water bill", "提醒我7月1号交房租")
                     Only use when the user explicitly asks for a reminder.
                     Set reminder_description (the thing to do, no "remind me" prefix)
                     and reminder_date (resolved to YYYY-MM-DD, relative to {today}).
                     For every OTHER intent, reminder_description and reminder_date are null.
+- "recurring_reminder" = user wants a REPEATING reminder on specific weekdays at a
+                    fixed time, not a single date
+                    ("星期一到五早上9点半提醒我交Parking fee", "every weekday at 9am remind me to stretch",
+                    "每天晚上10点提醒我吃药")
+                    Set reminder_description (the thing to do), reminder_weekdays
+                    (array of weekday ints this applies to — "weekdays"/"工作日"/"星期一到五" = [0,1,2,3,4],
+                    "every day"/"每天" = [0,1,2,3,4,5,6], or the specific days named),
+                    and reminder_time (HH:MM 24h MYT).
+                    For every OTHER intent, reminder_weekdays and reminder_time are null.
 
 ── DATE RULES ───────────────────────────────────────────
 - today = {today}
@@ -181,6 +192,12 @@ Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}",
 
 Input: "提醒我7月1号交房租"
 Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交房租","reminder_date":"{year}-07-01"}}
+
+Input: "星期一到五早上9点半提醒我交Parking fee"
+Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交Parking fee","reminder_date":null,"reminder_weekdays":[0,1,2,3,4],"reminder_time":"09:30"}}
+
+Input: "every weekday at 9am remind me to stretch"
+Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"stretch","reminder_date":null,"reminder_weekdays":[0,1,2,3,4],"reminder_time":"09:00"}}
 
 """
 
@@ -313,3 +330,54 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
     except Exception as e:
         print(f"LLM error: {e}")
         return None, None
+
+
+def get_financial_insight(summary: dict) -> str | None:
+    """Ask the LLM to comment on already-computed monthly numbers.
+
+    The LLM never computes totals here — it only reasons over numbers we
+    already trust, so a bad LLM response can't corrupt the report's math.
+    Returns None on any failure so the caller can just skip this section.
+    """
+    others_str = ", ".join(f"{n}: RM{a}" for n, a in summary.get("other_categories", [])) or "none"
+    mom = summary.get("month_over_month")
+    mom_str = (
+        f"RM{mom['prev_total']} last month vs RM{summary['grand_total']} this month "
+        f"({mom['delta']:+.2f}, {mom['pct']:+.1f}%)"
+        if mom else "no data for last month"
+    )
+    busiest = summary.get("busiest_weekday")
+    busiest_str = f"weekday index {busiest[0]} (0=Mon) averaging RM{busiest[1]}/day" if busiest else "no clear pattern"
+
+    facts = f"""
+Total spent: RM{summary['grand_total']} over {summary['days_logged']} days logged (avg RM{summary['avg_daily']}/day)
+Breakfast: RM{summary['total_breakfast']}, Lunch: RM{summary['total_lunch']}, Dinner: RM{summary['total_dinner']}, Other: RM{summary['total_other']}
+Most expensive day: {summary['most_expensive_day']['date']} at RM{summary['most_expensive_day']['total']}
+Top "other" categories: {others_str}
+Month-over-month: {mom_str}
+Spending-by-weekday pattern: {busiest_str}
+"""
+
+    prompt = f"""You are a sensible, level-headed financial advisor reviewing a user's monthly personal expense summary. \
+You are given already-computed numbers below — DO NOT recompute or second-guess the totals, just comment on them.
+
+Write a short, bilingual (English then Chinese) piece of practical commentary — 3 to 5 sentences per language, \
+plain text, no markdown headers, no JSON. Be balanced and reasonable, not alarmist: point out one or two genuinely \
+notable patterns (a spike, a rising trend, an unusually large category) and give one concrete, actionable suggestion. \
+Skip generic filler like "good job" if nothing stands out — only comment on what the numbers actually show.
+
+Data:
+{facts}
+"""
+
+    try:
+        response = client.chat.completions.create(
+            model=LLM_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=350,
+            temperature=0.4
+        )
+        return response.choices[0].message.content.strip()
+    except Exception as e:
+        print(f"Financial insight LLM error: {e}")
+        return None
