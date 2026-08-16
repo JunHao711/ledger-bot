@@ -31,6 +31,7 @@ from lunar import check_lunar_reminders
 import asyncio
 import logging
 import os
+import re
 from datetime import datetime as dt, timedelta, time as dtime, date as ddate
 
 # ── Session store ─────────────────────────────────────────────────────────────
@@ -951,6 +952,136 @@ def _set_weekly_reminder(telegram_id: int, description, weekdays, time_str, job_
     )
 
 
+WEEKDAY_FULL_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+WEEKDAY_FULL_ZH = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
+# All maps use our storage convention: 0=Mon..6=Sun (matches datetime.weekday()).
+_EN_DAY_MAP = {
+    "mon": 0, "monday": 0,
+    "tue": 1, "tues": 1, "tuesday": 1,
+    "wed": 2, "weds": 2, "wednesday": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3,
+    "fri": 4, "friday": 4,
+    "sat": 5, "saturday": 5,
+    "sun": 6, "sunday": 6,
+}
+_ZH_DAY_MAP = {
+    "周一": 0, "星期一": 0, "周二": 1, "星期二": 1, "周三": 2, "星期三": 2,
+    "周四": 3, "星期四": 3, "周五": 4, "星期五": 4, "周六": 5, "星期六": 5,
+    "周日": 6, "周天": 6, "星期日": 6, "星期天": 6,
+}
+_ZH_DIGIT_MAP = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
+_DAY_KEYWORDS = {
+    "daily": list(range(7)), "everyday": list(range(7)),
+    "每天": list(range(7)), "天天": list(range(7)),
+    "weekdays": [0, 1, 2, 3, 4], "工作日": [0, 1, 2, 3, 4], "平日": [0, 1, 2, 3, 4],
+    "weekends": [5, 6], "周末": [5, 6],
+}
+
+
+def parse_weekdays(text: str) -> list[int]:
+    """Parse a days token ("mon-fri", "mon,wed,fri", "weekdays", "一二三四五", "工作日", ...)
+    into a sorted list of ints using our 0=Mon..6=Sun convention. Returns [] if unrecognized."""
+    text = text.strip()
+    low = text.lower()
+
+    if low in _DAY_KEYWORDS:
+        return _DAY_KEYWORDS[low]
+
+    # range, e.g. "mon-fri"
+    if "-" in low and "," not in low:
+        a, _, b = low.partition("-")
+        a, b = _EN_DAY_MAP.get(a.strip()), _EN_DAY_MAP.get(b.strip())
+        if a is not None and b is not None:
+            days, d = [], a
+            for _ in range(7):
+                days.append(d)
+                if d == b:
+                    break
+                d = (d + 1) % 7
+            return days
+
+    # comma list, e.g. "mon,wed,fri" or "周一,周三"
+    if "," in text:
+        out = [_EN_DAY_MAP.get(tok.strip().lower(), _ZH_DAY_MAP.get(tok.strip()))
+               for tok in text.split(",")]
+        out = [d for d in out if d is not None]
+        if out:
+            return sorted(set(out))
+
+    if low in _EN_DAY_MAP:
+        return [_EN_DAY_MAP[low]]
+
+    if text in _ZH_DAY_MAP:
+        return [_ZH_DAY_MAP[text]]
+
+    # compact Chinese digits, e.g. "一二三四五"
+    if text and all(ch in _ZH_DIGIT_MAP for ch in text):
+        return sorted(set(_ZH_DIGIT_MAP[ch] for ch in text))
+
+    return []
+
+
+async def add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if not is_approved(telegram_id):
+        await update.message.reply_text("⛔ You are not approved to use this bot.")
+        return
+
+    usage = (
+        "Usage: /addweekly <HH:MM> <days> <description>\n"
+        "Example: /addweekly 09:30 mon-fri parking fee\n"
+        "Days: mon/tue/.../sun, mon-fri, mon,wed,fri, weekdays, weekends, daily, "
+        "周一, 一二三四五, 工作日, 每天"
+    )
+    if len(context.args) < 3:
+        await update.message.reply_text(usage)
+        return
+
+    time_str, days_str = context.args[0], context.args[1]
+    description = " ".join(context.args[2:]).strip()
+
+    if not re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", time_str):
+        await update.message.reply_text("⚠️ Invalid time. Use HH:MM format, e.g. 09:30\n时间格式错误，请用 HH:MM，例如 09:30")
+        return
+    myt_h, myt_m = map(int, time_str.split(":"))
+
+    weekdays = parse_weekdays(days_str)
+    if not weekdays:
+        await update.message.reply_text(f"⚠️ Couldn't understand days: '{days_str}'\n无法识别星期：'{days_str}'\n\n{usage}")
+        return
+
+    if not description:
+        await update.message.reply_text(usage)
+        return
+
+    existing = list_weekly_reminders(telegram_id)
+    if any(r["message"].strip().lower() == description.lower() for r in existing):
+        await update.message.reply_text(
+            f"⚠️ A weekly reminder for '{description}' already exists. Use /delweekly first.\n"
+            f"已经存在同名的每周提醒 '{description}'，请先用 /delweekly 删除。"
+        )
+        return
+
+    utc_h = (myt_h - 8) % 24
+    rid = add_weekly_reminder(telegram_id, description, weekdays, utc_h, myt_m)
+    reminder = {"id": rid, "message": description, "weekdays": weekdays, "hour_utc": utc_h, "minute_utc": myt_m}
+    schedule_weekly_reminder_job(context.job_queue, telegram_id, reminder)
+
+    days_en = ", ".join(WEEKDAY_FULL_EN[d] for d in weekdays)
+    days_zh = "、".join(WEEKDAY_FULL_ZH[d] for d in weekdays)
+    await update.message.reply_text(
+        f"✅ Weekly reminder set!\n"
+        f"📝 {description}\n"
+        f"⏰ {myt_h:02d}:{myt_m:02d} MYT\n"
+        f"📅 {days_en}\n\n"
+        f"✅ 每周提醒已设置！\n"
+        f"📝 {description}\n"
+        f"⏰ {myt_h:02d}:{myt_m:02d} MYT\n"
+        f"📅 {days_zh}"
+    )
+
+
 async def list_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
     telegram_id = update.effective_user.id
     if not is_approved(telegram_id):
@@ -1159,6 +1290,7 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("listreminders", show_reminders))
     app.add_handler(CommandHandler("reminders", show_reminders))
     app.add_handler(CommandHandler("delreminder", del_reminder))
+    app.add_handler(CommandHandler("addweekly", add_weekly))
     app.add_handler(CommandHandler("listweekly", list_weekly))
     app.add_handler(CommandHandler("delweekly", del_weekly))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
