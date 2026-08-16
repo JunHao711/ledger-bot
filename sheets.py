@@ -626,7 +626,8 @@ def create_user_sheet(full_name: str) -> str:
     meta = sheets.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
     default_sheet_id = meta["sheets"][0]["properties"]["sheetId"]
 
-    today = datetime.now().strftime("%Y-%m-%d")
+    from llm import myt_now
+    today = myt_now().strftime("%Y-%m-%d")
     tab_name = get_month_tab_name(today)
     create_month_tab(spreadsheet_id, tab_name, today)
 

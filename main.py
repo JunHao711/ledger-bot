@@ -84,17 +84,17 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ── Stats tracking ────────────────────────────────────────────────────────────
-bot_start_time = dt.now()
+bot_start_time = llm.myt_now()
 message_count = 0
 
 # ── Token usage tracking (resets daily) ────────────────────────────────────────
-daily_tokens = {"date": dt.now().date(), "prompt": 0, "completion": 0, "total": 0}
+daily_tokens = {"date": llm.myt_now().date(), "prompt": 0, "completion": 0, "total": 0}
 
 
 def track_token_usage(usage: dict | None):
     if not usage:
         return
-    today = dt.now().date()
+    today = llm.myt_now().date()
     if daily_tokens["date"] != today:
         daily_tokens.update({"date": today, "prompt": 0, "completion": 0, "total": 0})
     daily_tokens["prompt"] += usage["prompt"]
@@ -292,7 +292,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message.text
     await update.message.reply_text("🔍 Parsing your message...")
 
-    parsed, usage = parse_expense(message)
+    parsed, usage = await asyncio.to_thread(parse_expense, message)
     track_token_usage(usage)
     if not parsed:
         await update.message.reply_text(format_nothing_found(), parse_mode="Markdown")
@@ -330,13 +330,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── MONTHLY QUERY ──
     if intent == "monthly_query":
-        month = parsed.get("month") or dt.now().strftime("%Y-%m")
+        month = parsed.get("month") or llm.myt_now().strftime("%Y-%m")
         processing_msg = await update.message.reply_text("📊 Analysing your monthly data... / 正在分析月度数据...")
         try:
-            summary = get_month_summary(sheet_id, month)
+            summary = await asyncio.to_thread(get_month_summary, sheet_id, month)
             text = format_monthly_summary(summary)
             if not summary.get("error"):
-                insight = llm.get_financial_insight(summary)
+                insight = await asyncio.to_thread(llm.get_financial_insight, summary)
                 if insight:
                     text += f"\n\n🧑‍💼 *Financial Advisor / 理财建议:*\n{insight}"
             await processing_msg.edit_text(text, parse_mode="Markdown")
@@ -347,7 +347,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── QUERY ──
     if intent == "query":
-        existing = get_row_data(sheet_id, target_date)
+        existing = await asyncio.to_thread(get_row_data, sheet_id, target_date)
         await update.message.reply_text(
             format_query_reply(existing, target_date),
             parse_mode="Markdown"
@@ -356,7 +356,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── DELETE ──
     if intent == "delete":
-        existing = get_row_data(sheet_id, target_date)
+        existing = await asyncio.to_thread(get_row_data, sheet_id, target_date)
         sessions[telegram_id] = {
             "intent": "delete",
             "parsed": parsed,
@@ -380,7 +380,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(format_nothing_found(), parse_mode="Markdown")
         return
 
-    existing = get_row_data(sheet_id, target_date)
+    existing = await asyncio.to_thread(get_row_data, sheet_id, target_date)
     conflicts = detect_conflicts(parsed, existing)
 
     sessions[telegram_id] = {
@@ -495,10 +495,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         async def delete_in_background():
             try:
                 if scope == "row" or not field:
-                    delete_row_data(sheet_id, target_date)
+                    await asyncio.to_thread(delete_row_data, sheet_id, target_date)
                     await query.edit_message_text(f"🗑️ *Deleted all expenses for {day_label}.*", parse_mode="Markdown")
                 else:
-                    delete_field(sheet_id, target_date, field)
+                    await asyncio.to_thread(delete_field, sheet_id, target_date, field)
                     await query.edit_message_text(f"🗑️ *Deleted {fmt_field(field)} for {day_label}.*", parse_mode="Markdown")
             except Exception as e:
                 print(f"Background delete error: {e}")
@@ -508,7 +508,6 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     parse_mode="Markdown"
                 )
 
-        import asyncio
         asyncio.create_task(delete_in_background())
         return
 
@@ -573,7 +572,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Write to sheet in background
         async def write_in_background():
             try:
-                save_expense(
+                await asyncio.to_thread(
+                    save_expense,
                     session_data["sheet_id"],
                     session_data["parsed"],
                     session_data["target_date"],
@@ -751,7 +751,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_TELEGRAM_ID:
         return
 
-    uptime = dt.now() - bot_start_time
+    uptime = llm.myt_now() - bot_start_time
     hours, remainder = divmod(int(uptime.total_seconds()), 3600)
     minutes, seconds = divmod(remainder, 60)
 
@@ -767,8 +767,8 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except FileNotFoundError:
         recent_errors = 0
 
-    if daily_tokens["date"] != dt.now().date():
-        daily_tokens.update({"date": dt.now().date(), "prompt": 0, "completion": 0, "total": 0})
+    if daily_tokens["date"] != llm.myt_now().date():
+        daily_tokens.update({"date": llm.myt_now().date(), "prompt": 0, "completion": 0, "total": 0})
 
     await update.message.reply_text(
         f"🤖 *Bot Status*\n\n"
@@ -794,7 +794,7 @@ async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⚠️ Nothing to undo.")
         return
     try:
-        revert_expense(action["sheet_id"], action["target_date"], action["snapshot"])
+        await asyncio.to_thread(revert_expense, action["sheet_id"], action["target_date"], action["snapshot"])
     except Exception as e:
         logger.error(f"Undo failed for {telegram_id}: {e}", exc_info=True)
         last_actions[telegram_id] = action
@@ -889,14 +889,22 @@ WEEKDAY_NAMES_ZH = ["一", "二", "三", "四", "五", "六", "日"]
 
 
 def schedule_weekly_reminder_job(job_queue, telegram_id: int, reminder: dict):
-    """(Re)schedule one recurring weekly-reminder job."""
+    """(Re)schedule one recurring weekly-reminder job.
+
+    We store weekdays using Python's convention (0=Mon..6=Sun), matching
+    datetime.weekday() used everywhere else in this codebase (e.g.
+    sheets.py's weekday_avg). PTB's job_queue.run_daily() switched to a
+    different convention in v20 (0=Sun..6=Sat) — convert only at this call
+    site, never store or display the PTB-flavoured numbering.
+    """
     job_name = f"weekly_{telegram_id}_{reminder['id']}"
     for job in job_queue.get_jobs_by_name(job_name):
         job.schedule_removal()
+    ptb_days = tuple((d + 1) % 7 for d in reminder["weekdays"])
     job_queue.run_daily(
         run_weekly_reminder,
         time=dtime(hour=reminder["hour_utc"], minute=reminder["minute_utc"]),
-        days=tuple(reminder["weekdays"]),
+        days=ptb_days,
         data={"telegram_id": telegram_id, "message": reminder["message"]},
         name=job_name
     )
@@ -1113,7 +1121,7 @@ async def run_recurring_check(context: ContextTypes.DEFAULT_TYPE):
     parsed = {"other": total_amount, "remarks": remarks}
 
     try:
-        save_expense(user_info["sheet_id"], parsed, target_date, {"other": "add"})
+        await asyncio.to_thread(save_expense, user_info["sheet_id"], parsed, target_date, {"other": "add"})
     except Exception as e:
         logger.error(f"Recurring auto-log failed for {telegram_id}: {e}", exc_info=True)
         return
