@@ -3,6 +3,8 @@ from googleapiclient.discovery import build
 from config import SERVICE_ACCOUNT_FILE, SPREADSHEET_TITLE_PREFIX, OWNER_EMAIL
 from datetime import datetime, timedelta
 import calendar
+import json
+import os
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -46,7 +48,11 @@ def safe_float(val) -> float:
 def get_services():
     global _services_cache
     if _services_cache is None:
-        creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+        sa_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
+        if sa_json:
+            creds = Credentials.from_service_account_info(json.loads(sa_json), scopes=SCOPES)
+        else:
+            creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
         sheets = build("sheets", "v4", credentials=creds)
         drive = build("drive", "v3", credentials=creds)
         _services_cache = (sheets, drive)

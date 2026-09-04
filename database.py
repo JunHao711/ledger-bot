@@ -2,6 +2,9 @@ import psycopg2
 from contextlib import contextmanager
 from config import DATABASE_URL
 
+if DATABASE_URL and DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
 
 def get_conn():
     # ponytail: no sslmode for local/Docker Postgres, require it for Heroku's

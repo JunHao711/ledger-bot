@@ -2,4 +2,4 @@
 service_account.json
 venv/
 logs/
-__pycache__/
+__pycache__/sa_temp.txt 
