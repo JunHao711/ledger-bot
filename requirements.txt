@@ -4,3 +4,4 @@ google-auth==2.53.0
 python-dotenv==1.2.2
 openai==2.38.0
 lunardate
+psycopg2-binary

@@ -1,57 +1,53 @@
-import json
-import os
+from database import db_cursor
 
-RECURRING_FILE = "recurring.json"
 DEFAULT_LOG_TIME = "00:00"  # UTC (8am MYT)
 
 
-def load_recurring() -> dict:
-    if not os.path.exists(RECURRING_FILE):
-        return {}
-    with open(RECURRING_FILE, "r") as f:
-        return json.load(f)
-
-
-def save_recurring(data: dict):
-    with open(RECURRING_FILE, "w") as f:
-        json.dump(data, f, indent=2)
-
-
 def get_user_items(telegram_id: int) -> list:
-    data = load_recurring()
-    return data.get(str(telegram_id), {}).get("items", [])
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT name, amount, day FROM recurring_items WHERE telegram_id = %s ORDER BY id",
+            (telegram_id,)
+        )
+        return [{"name": name, "amount": float(amount), "day": day} for name, amount, day in cur.fetchall()]
 
 
 def add_item(telegram_id: int, name: str, amount: float, day: int) -> bool:
-    data = load_recurring()
-    entry = data.setdefault(str(telegram_id), {"items": [], "log_time": DEFAULT_LOG_TIME})
-    if any(item["name"].lower() == name.lower() for item in entry["items"]):
-        return False
-    entry["items"].append({"name": name, "amount": amount, "day": day})
-    save_recurring(data)
-    return True
+    with db_cursor(commit=True) as cur:
+        # ponytail: case-insensitive dedup check, matching the original JSON logic
+        cur.execute(
+            "SELECT 1 FROM recurring_items WHERE telegram_id = %s AND LOWER(name) = LOWER(%s)",
+            (telegram_id, name)
+        )
+        if cur.fetchone():
+            return False
+        cur.execute(
+            "INSERT INTO recurring_items (telegram_id, name, amount, day) VALUES (%s, %s, %s, %s)",
+            (telegram_id, name, amount, day)
+        )
+        return True
 
 
 def remove_item(telegram_id: int, name: str) -> bool:
-    data = load_recurring()
-    entry = data.get(str(telegram_id))
-    if not entry:
-        return False
-    before = len(entry["items"])
-    entry["items"] = [item for item in entry["items"] if item["name"].lower() != name.lower()]
-    if len(entry["items"]) == before:
-        return False
-    save_recurring(data)
-    return True
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            "DELETE FROM recurring_items WHERE telegram_id = %s AND LOWER(name) = LOWER(%s)",
+            (telegram_id, name)
+        )
+        return cur.rowcount > 0
 
 
 def get_log_time(telegram_id: int) -> str:
-    data = load_recurring()
-    return data.get(str(telegram_id), {}).get("log_time", DEFAULT_LOG_TIME)
+    with db_cursor() as cur:
+        cur.execute("SELECT log_time FROM recurring_log_time WHERE telegram_id = %s", (telegram_id,))
+        row = cur.fetchone()
+        return row[0] if row else DEFAULT_LOG_TIME
 
 
 def set_log_time(telegram_id: int, utc_time_str: str):
-    data = load_recurring()
-    entry = data.setdefault(str(telegram_id), {"items": [], "log_time": DEFAULT_LOG_TIME})
-    entry["log_time"] = utc_time_str
-    save_recurring(data)
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            """INSERT INTO recurring_log_time (telegram_id, log_time) VALUES (%s, %s)
+               ON CONFLICT (telegram_id) DO UPDATE SET log_time = EXCLUDED.log_time""",
+            (telegram_id, utc_time_str)
+        )

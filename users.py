@@ -1,59 +1,75 @@
-import json
-import os
+from database import db_cursor
 
-USERS_FILE = "users.json"
 
 def load_users() -> dict:
-    if not os.path.exists(USERS_FILE):
-        return {}
-    with open(USERS_FILE, "r") as f:
-        return json.load(f)
+    return get_all_users()
 
-def save_users(users: dict):
-    with open(USERS_FILE, "w") as f:
-        json.dump(users, f, indent=2)
 
 def is_approved(telegram_id: int) -> bool:
-    users = load_users()
-    return str(telegram_id) in users and users[str(telegram_id)]["approved"]
+    with db_cursor() as cur:
+        cur.execute("SELECT approved FROM users WHERE telegram_id = %s", (telegram_id,))
+        row = cur.fetchone()
+        return bool(row and row[0])
+
 
 def is_pending(telegram_id: int) -> bool:
-    users = load_users()
-    return str(telegram_id) in users and not users[str(telegram_id)]["approved"]
+    with db_cursor() as cur:
+        cur.execute("SELECT approved FROM users WHERE telegram_id = %s", (telegram_id,))
+        row = cur.fetchone()
+        return bool(row) and not row[0]
+
 
 def add_pending_user(telegram_id: int, username: str, full_name: str):
-    users = load_users()
-    if str(telegram_id) not in users:
-        users[str(telegram_id)] = {
-            "username": username,
-            "full_name": full_name,
-            "approved": False,
-            "sheet_id": None
-        }
-        save_users(users)
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            """INSERT INTO users (telegram_id, username, full_name, approved, sheet_id)
+               VALUES (%s, %s, %s, FALSE, NULL)
+               ON CONFLICT (telegram_id) DO NOTHING""",
+            (telegram_id, username, full_name)
+        )
+
 
 def approve_user(telegram_id: int, sheet_id: str):
-    users = load_users()
-    if str(telegram_id) in users:
-        users[str(telegram_id)]["approved"] = True
-        users[str(telegram_id)]["sheet_id"] = sheet_id
-        save_users(users)
+    # ponytail: UPDATE-only (no upsert) — matches the original JSON behaviour,
+    # which silently no-ops if the user row doesn't already exist.
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            "UPDATE users SET approved = TRUE, sheet_id = %s WHERE telegram_id = %s",
+            (sheet_id, telegram_id)
+        )
+
 
 def reject_user(telegram_id: int):
-    users = load_users()
-    if str(telegram_id) in users:
-        del users[str(telegram_id)]
-        save_users(users)
+    with db_cursor(commit=True) as cur:
+        cur.execute("DELETE FROM users WHERE telegram_id = %s", (telegram_id,))
+
 
 def get_user(telegram_id: int) -> dict:
-    users = load_users()
-    return users.get(str(telegram_id))
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT username, full_name, approved, sheet_id FROM users WHERE telegram_id = %s",
+            (telegram_id,)
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        username, full_name, approved, sheet_id = row
+        return {"username": username, "full_name": full_name, "approved": approved, "sheet_id": sheet_id}
+
 
 def get_all_users() -> dict:
-    return load_users()
+    with db_cursor() as cur:
+        cur.execute("SELECT telegram_id, username, full_name, approved, sheet_id FROM users")
+        rows = cur.fetchall()
+        return {
+            str(tid): {"username": username, "full_name": full_name, "approved": approved, "sheet_id": sheet_id}
+            for tid, username, full_name, approved, sheet_id in rows
+        }
+
 
 def set_user_sheet(telegram_id: int, sheet_id: str):
-    users = load_users()
-    if str(telegram_id) in users:
-        users[str(telegram_id)]["sheet_id"] = sheet_id
-        save_users(users)
+    with db_cursor(commit=True) as cur:
+        cur.execute(
+            "UPDATE users SET sheet_id = %s WHERE telegram_id = %s",
+            (sheet_id, telegram_id)
+        )

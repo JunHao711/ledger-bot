@@ -28,6 +28,7 @@ from weekly_reminders import (
     add_weekly_reminder, list_weekly_reminders, delete_weekly_reminder, load_all as load_all_weekly_reminders
 )
 from lunar import check_lunar_reminders
+from database import init_db
 import asyncio
 import logging
 import os
@@ -1271,6 +1272,7 @@ async def run_recurring_check(context: ContextTypes.DEFAULT_TYPE):
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
+    init_db()
     app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
