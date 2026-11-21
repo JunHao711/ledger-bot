@@ -1,4 +1,4 @@
-from database import db_cursor
+from core.database import db_cursor
 
 
 def load_users() -> dict:

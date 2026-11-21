@@ -1,5 +1,5 @@
 import uuid
-from database import db_cursor
+from core.database import db_cursor
 
 
 def load_all() -> dict:
@@ -54,7 +54,7 @@ def delete_weekly_reminder(telegram_id: int, index_1based: int) -> dict | None:
 
 if __name__ == "__main__":
     # Requires DATABASE_URL pointed at a scratch/local DB — see README notes.
-    from database import init_db, get_conn
+    from core.database import init_db, get_conn
     init_db()
     conn = get_conn()
     cur = conn.cursor()

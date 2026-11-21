@@ -9,7 +9,7 @@ all have a foreign key on users.telegram_id.
 """
 import json
 import os
-from database import init_db, get_conn
+from core.database import init_db, get_conn
 
 
 def _load(path):

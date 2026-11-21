@@ -632,7 +632,7 @@ def create_user_sheet(full_name: str) -> str:
     meta = sheets.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
     default_sheet_id = meta["sheets"][0]["properties"]["sheetId"]
 
-    from llm import myt_now
+    from core.llm import myt_now
     today = myt_now().strftime("%Y-%m-%d")
     tab_name = get_month_tab_name(today)
     create_month_tab(spreadsheet_id, tab_name, today)
@@ -648,3 +648,32 @@ def create_user_sheet(full_name: str) -> str:
     ).execute()
 
     return spreadsheet_id
+
+
+def revert_expense(spreadsheet_id: str, target_date: str, snapshot: dict):
+    """Overwrite a row with a prior snapshot (exact values, not merged/added)."""
+    sheets, _ = get_services()
+    tab_name, row, sheet_id = find_row_for_date(spreadsheet_id, target_date)
+
+    batch_data = [
+        {"range": f"{tab_name}!{COL_MAP[field]}{row}", "values": [[snapshot.get(field, "")]]}
+        for field in ["breakfast", "lunch", "dinner", "other", "remarks"]
+    ]
+    batch_data.append({"range": f"{tab_name}!F{row}", "values": [[f"=B{row}+C{row}+D{row}+E{row}"]]})
+    sheets.spreadsheets().values().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"valueInputOption": "USER_ENTERED", "data": batch_data}
+    ).execute()
+
+    total = sum(safe_float(snapshot.get(f)) for f in ["breakfast", "lunch", "dinner", "other"])
+    color = STATUS_COLORS.get(calculate_status(total), STATUS_COLORS["None"])
+    sheets.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [{
+            "repeatCell": {
+                "range": {"sheetId": sheet_id, "startRowIndex": row - 1, "endRowIndex": row, "startColumnIndex": 7, "endColumnIndex": 8},
+                "cell": {"userEnteredFormat": {"backgroundColor": color}},
+                "fields": "userEnteredFormat.backgroundColor"
+            }
+        }]}
+    ).execute()

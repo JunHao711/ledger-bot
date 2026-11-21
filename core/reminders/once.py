@@ -1,6 +1,6 @@
 import uuid
 from datetime import date
-from database import db_cursor
+from core.database import db_cursor
 
 
 def add_reminder(telegram_id: int, description: str, date_str: str) -> str:
@@ -69,7 +69,7 @@ def check_and_fire_reminders(today_date: date) -> list[tuple[int, str]]:
 
 if __name__ == "__main__":
     # Requires DATABASE_URL pointed at a scratch/local DB — see README notes.
-    from database import init_db, get_conn
+    from core.database import init_db, get_conn
     init_db()
     conn = get_conn()
     cur = conn.cursor()

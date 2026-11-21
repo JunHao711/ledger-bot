@@ -36,7 +36,7 @@ def fmt_field(name: str) -> str:
 
 def date_label(target_date: str) -> str:
     from datetime import timedelta
-    from llm import myt_now
+    from core.llm import myt_now
     now = myt_now()
     today = now.strftime("%Y-%m-%d")
     yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")

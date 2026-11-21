@@ -1,4 +1,4 @@
-from database import db_cursor
+from core.database import db_cursor
 
 DEFAULT_LOG_TIME = "00:00"  # UTC (8am MYT)
 
