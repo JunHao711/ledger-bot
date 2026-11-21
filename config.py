@@ -1,7 +1,13 @@
 from dotenv import load_dotenv
 import os
+from urllib.parse import urlparse
 
-load_dotenv(override=True)
+# ENV_FILE picks the settings file. Default ".env" = same behaviour as before.
+# Anything else (e.g. ".env.test") = test mode, guarded below.
+ENV_FILE = os.getenv("ENV_FILE", ".env")
+if ENV_FILE != ".env" and not os.path.exists(ENV_FILE):
+    raise FileNotFoundError(f"ENV_FILE={ENV_FILE} does not exist")
+load_dotenv(ENV_FILE, override=True)
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
@@ -9,6 +15,10 @@ ADMIN_TELEGRAM_ID = int(os.getenv("ADMIN_TELEGRAM_ID"))
 GDRIVE_FOLDER_ID = os.getenv("GDRIVE_FOLDER_ID")
 OWNER_EMAIL = os.getenv("OWNER_EMAIL")
 DATABASE_URL = os.getenv("DATABASE_URL")
+
+# Safety guard: test mode may only use a local database, never Heroku/Supabase.
+if ENV_FILE != ".env" and urlparse(DATABASE_URL or "").hostname not in ("localhost", "127.0.0.1"):
+    raise RuntimeError(f"ENV_FILE={ENV_FILE} is test mode but DATABASE_URL is not a local database. Refusing to start.")
 
 SERVICE_ACCOUNT_FILE = "service_account.json"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"

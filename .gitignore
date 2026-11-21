@@ -1,5 +1,14 @@
 .env
+.env.test
 service_account.json
 venv/
+.venv/
 logs/
-__pycache__/sa_temp.txt 
+__pycache__/
+*.pyc
+sa_temp.txt
+# personal data from the old JSON storage (already migrated to Postgres)
+users.json
+reminders.json
+recurring.json
+weekly_reminders.json

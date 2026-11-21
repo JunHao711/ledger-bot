@@ -1,0 +1,29 @@
+# Local TEST database only. Never point production at this.
+# Start:  docker compose -f docker-compose.test.yml up -d
+# Stop:   docker compose -f docker-compose.test.yml down
+# Reset (wipes all test data): docker compose -f docker-compose.test.yml down -v
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: expense_test_db
+    environment:
+      POSTGRES_USER: expense
+      POSTGRES_PASSWORD: expense_local_only   # throwaway password, local machine only
+      POSTGRES_DB: expense_test
+    ports:
+      - "127.0.0.1:5433:5432"                 # 5432 is already used by another program
+    volumes:
+      - expense_test_data:/var/lib/postgresql/data
+
+  # Optional: phpMyAdmin-like web viewer. Open http://localhost:8081
+  # Login: System=PostgreSQL, Server=db, Username=expense, Password=expense_local_only, Database=expense_test
+  adminer:
+    image: adminer
+    container_name: expense_test_adminer
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      - db
+
+volumes:
+  expense_test_data:
