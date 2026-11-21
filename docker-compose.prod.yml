@@ -8,14 +8,15 @@ name: expense_prod   # keeps it separate from docker-compose.test.yml and from n
 services:
   db:
     # PG_VERSION should match the major version of the Heroku database you restore from (see DEPLOY.md).
-    image: postgres:${PG_VERSION:-16}-alpine
+    image: postgres:${PG_VERSION:-18}-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: expense
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
       POSTGRES_DB: expense
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # Mounted one level up: PostgreSQL 18+ images require it (older versions work with it too).
+      - pgdata:/var/lib/postgresql
     mem_limit: 384m          # n8n lives on the same server: a runaway container must not eat everything
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U expense -d expense"]

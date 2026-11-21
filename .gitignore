@@ -15,3 +15,5 @@ weekly_reminders.json
 .env.prod
 secrets/
 backups/
+*.tar
+*.sql
