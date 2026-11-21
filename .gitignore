@@ -12,3 +12,6 @@ users.json
 reminders.json
 recurring.json
 weekly_reminders.json
+.env.prod
+secrets/
+backups/

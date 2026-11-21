@@ -1,3 +1,5 @@
+import os
+
 import psycopg2
 from contextlib import contextmanager
 from config import DATABASE_URL
@@ -6,11 +8,17 @@ if DATABASE_URL and DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
 
+def sslmode_for(url, override=None):
+    """SSL setting for a connection. DB_SSLMODE (e.g. "disable") wins; otherwise plain for localhost and
+    SSL required for anything else (Heroku's managed Postgres)."""
+    if override:
+        return override
+    return "disable" if url and ("localhost" in url or "127.0.0.1" in url) else "require"
+
+
 def get_conn():
-    # ponytail: no sslmode for local/Docker Postgres, require it for Heroku's
-    # managed Postgres (anything not on localhost).
-    sslmode = "disable" if DATABASE_URL and ("localhost" in DATABASE_URL or "127.0.0.1" in DATABASE_URL) else "require"
-    return psycopg2.connect(DATABASE_URL, sslmode=sslmode)
+    # ponytail: Postgres in a Docker container on the same machine (host "db") sets DB_SSLMODE=disable.
+    return psycopg2.connect(DATABASE_URL, sslmode=sslmode_for(DATABASE_URL, os.getenv("DB_SSLMODE")))
 
 
 @contextmanager

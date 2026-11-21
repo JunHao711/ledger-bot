@@ -27,10 +27,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     telegram_id = user.id
     stats["messages"] += 1
 
+    # get your ID and check if approved user in db
     if not is_approved(telegram_id):
         await update.message.reply_text("⛔ You are not approved to use this bot.")
         return
 
+    # get your google sheets
     user_info = get_user(telegram_id)
     sheet_id = user_info.get("sheet_id")
 
@@ -41,7 +43,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message.text
     await update.message.reply_text("🔍 Parsing your message...")
 
-    parsed, usage = await asyncio.to_thread(parse_expense, message)
+    parsed, usage = await asyncio.to_thread(parse_expense, message) # parse_expense: pass your msg to LLM
     track_token_usage(usage)
     if not parsed:
         await update.message.reply_text(format_nothing_found(), parse_mode="Markdown")

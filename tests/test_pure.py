@@ -10,6 +10,7 @@ from datetime import date
 from bot.reminders import parse_weekdays
 from core.reminders.lunar import lunar_messages
 from core.llm import _fix_remarks_amounts
+from core.database import sslmode_for
 from core.sheets import safe_float, calculate_status as sheet_status
 from bot import formatting as fmt
 # -------------------------------------------------------------
@@ -67,6 +68,20 @@ class FixRemarks(unittest.TestCase):
         self.assertEqual(_fix_remarks_amounts("Grab(12)", 12), "Grab(12)")
         self.assertIsNone(_fix_remarks_amounts(None, 12))
         self.assertEqual(_fix_remarks_amounts("Grab", None), "Grab")
+
+
+class SslMode(unittest.TestCase):
+    def test_default_rules_are_unchanged(self):
+        self.assertEqual(sslmode_for("postgresql://u:p@localhost:5432/x"), "disable")
+        self.assertEqual(sslmode_for("postgresql://u:p@127.0.0.1:5433/x"), "disable")
+        self.assertEqual(sslmode_for("postgresql://u:p@ec2-1.compute.amazonaws.com:5432/x"), "require")
+        self.assertEqual(sslmode_for("postgresql://u:p@db:5432/x"), "require")  # why the override exists
+        self.assertEqual(sslmode_for(None), "require")
+
+    def test_override_wins(self):
+        self.assertEqual(sslmode_for("postgresql://u:p@db:5432/x", "disable"), "disable")
+        self.assertEqual(sslmode_for("postgresql://u:p@localhost/x", "require"), "require")
+        self.assertEqual(sslmode_for("postgresql://u:p@db:5432/x", ""), "require")  # empty = not set
 
 
 class SheetsHelpers(unittest.TestCase):

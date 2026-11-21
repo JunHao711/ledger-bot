@@ -28,7 +28,16 @@ core/                  数据和逻辑，完全不知道 Telegram 的存在
 
 tests/                 自动测试（见下）
 docker-compose.test.yml  本机测试用的 Postgres（5433 端口）+ Adminer 网页（8081 端口）
+
+Dockerfile             把 bot 打包成镜像（服务器用）
+docker-compose.prod.yml  服务器上的完整组合：Postgres + bot，不对外开放任何端口
+.env.prod.example      服务器设定范本（复制成 .env.prod 填写，不会被提交）
+scripts/               backup.sh 每日备份 · restore_drill.sh 还原演练
+DEPLOY.md              部署到 Tencent 的完整步骤（照着做）
 ```
+
+## 部署
+见 `DEPLOY.md`。
 
 ## 本机测试（永远用测试 bot + 本机测试库）
 

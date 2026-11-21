@@ -51,10 +51,12 @@ def build_app():
     """Create the Telegram app, register every handler and schedule every job. Needs the database tables to exist."""
     app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
 
+    # call if contain defined commands
     for name, handler in COMMANDS:
-        app.add_handler(CommandHandler(name, handler))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-    app.add_handler(CallbackQueryHandler(handle_callback))
+        app.add_handler(CommandHandler(name, handler)) 
+
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)) # call if normal text
+    app.add_handler(CallbackQueryHandler(handle_callback)) # call if press button
 
     for uid, info in get_all_users().items():
         if info.get("approved"):

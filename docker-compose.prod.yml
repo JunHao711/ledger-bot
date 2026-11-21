@@ -1,0 +1,49 @@
+# Production stack for the Tencent server: Postgres + the bot. Nothing is published to the internet
+# (no "ports:"), so only the bot can reach the database, through the private compose network.
+#
+# Always run it like this (the --env-file is what fills in ${POSTGRES_PASSWORD} below):
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml <up -d | ps | logs -f bot | stop bot | ...>
+name: expense_prod   # keeps it separate from docker-compose.test.yml and from n8n
+
+services:
+  db:
+    # PG_VERSION should match the major version of the Heroku database you restore from (see DEPLOY.md).
+    image: postgres:${PG_VERSION:-16}-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: expense
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+      POSTGRES_DB: expense
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 384m          # n8n lives on the same server: a runaway container must not eat everything
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U expense -d expense"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  bot:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env.prod
+    environment:
+      # "environment" beats "env_file", so this always points at the db container above.
+      DATABASE_URL: postgresql://expense:${POSTGRES_PASSWORD}@db:5432/expense
+      DB_SSLMODE: disable    # same-machine container: no SSL (Heroku's managed database needs it, this one does not)
+    volumes:
+      - ./secrets/service_account.json:/app/service_account.json:ro
+      - ./logs:/app/logs
+    mem_limit: 384m
+    logging: *logging
+
+volumes:
+  pgdata:
