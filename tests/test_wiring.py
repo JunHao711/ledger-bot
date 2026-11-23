@@ -12,7 +12,7 @@ from core.database import db_cursor, init_db
 TEST_USER = -3
 
 EXPECTED_COMMANDS = [
-    "start", "users", "approve", "reject", "guide", "setsheet", "status", "addrecurring", "listrecurring",
+    "start", "users", "approve", "reject", "guide", "status", "addrecurring", "listrecurring",
     "delrecurring", "setrecurringtime", "model", "undo", "remind", "listreminders", "reminders", "delreminder",
     "addweekly", "listweekly", "delweekly",
 ]
@@ -28,7 +28,7 @@ class Wiring(unittest.TestCase):
         init_db()
         wipe()
         users.add_pending_user(TEST_USER, "tester", "Test User")
-        users.approve_user(TEST_USER, "sheet-x")
+        users.approve_user(TEST_USER)
         self.app = main.build_app()
 
     def tearDown(self):
@@ -40,10 +40,12 @@ class Wiring(unittest.TestCase):
         self.assertEqual(commands, EXPECTED_COMMANDS)
         self.assertEqual(sum(isinstance(h, MessageHandler) for h in handlers), 1)
         buttons = [h for h in handlers if isinstance(h, CallbackQueryHandler)]
-        self.assertEqual(len(buttons), 2)
-        self.assertTrue(buttons[0].pattern.match("rem_save:ab12"))             # the reminder buttons come first...
+        self.assertEqual(len(buttons), 3)
+        for data in ("rem_save:ab12", "rem_cancel:ab12", "rem_del:ab12", "rem_nodel:ab12"):
+            self.assertTrue(buttons[0].pattern.match(data), data)               # the reminder buttons come first...
         self.assertFalse(buttons[0].pattern.match("save_confirm"))              # ...and leave every other button alone
-        self.assertIsNone(buttons[1].pattern)                                   # then the general button handler
+        self.assertTrue(buttons[1].pattern.match("usr_del:ab12") and buttons[1].pattern.match("usr_keep:ab12"))
+        self.assertIsNone(buttons[2].pattern)                                   # then the general button handler
 
     def test_errors_in_handlers_are_handled_in_one_place(self):
         self.assertEqual(len(self.app.error_handlers), 1)

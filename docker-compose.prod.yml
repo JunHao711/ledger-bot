@@ -41,7 +41,6 @@ services:
       DATABASE_URL: postgresql://expense:${POSTGRES_PASSWORD}@db:5432/expense
       DB_SSLMODE: disable    # same-machine container: no SSL (Heroku's managed database needs it, this one does not)
     volumes:
-      - ./secrets/service_account.json:/app/service_account.json:ro
       - ./logs:/app/logs
     mem_limit: 384m
     logging: *logging

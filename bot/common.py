@@ -10,11 +10,11 @@ from core import llm
 from core.users import is_approved
 
 # ── Session store ─────────────────────────────────────────────────────────────
-# { telegram_id: { "parsed", "sheet_id", "target_date", "existing", "conflicts", "resolved" } }
+# { telegram_id: { "parsed", "target_date", "existing", "conflicts", "resolved" } }
 sessions = {}
 
 # ── Undo store ────────────────────────────────────────────────────────────────
-# { telegram_id: { "sheet_id", "target_date", "snapshot" } } — snapshot is the row
+# { telegram_id: { "target_date", "snapshot" } } — snapshot is the day
 # data as it was *before* the last successful save, so /undo can restore it.
 last_actions = {}
 

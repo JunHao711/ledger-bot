@@ -9,7 +9,7 @@ import unittest
 from bot.reminders import parse_weekdays
 from core.llm import _fix_remarks_amounts
 from core.database import sslmode_for
-from core.sheets import safe_float, calculate_status as sheet_status
+from core.expense_store import safe_float, calculate_status as sheet_status
 from bot import formatting as fmt
 # -------------------------------------------------------------
 
@@ -69,7 +69,7 @@ class SslMode(unittest.TestCase):
         self.assertEqual(sslmode_for("postgresql://u:p@db:5432/x", ""), "require")  # empty = not set
 
 
-class SheetsHelpers(unittest.TestCase):
+class ExpenseHelpers(unittest.TestCase):
     def test_safe_float(self):
         self.assertEqual(safe_float("RM 1,234.50"), 1234.5)
         self.assertEqual(safe_float(None), 0.0)

@@ -1,6 +1,6 @@
 # Expense Bot
 
-Telegram bot：用自然语言记账（LLM 解析）、查询、提醒。账目目前存在 Google Sheets，设定和提醒存在 Postgres。
+Telegram bot：用自然语言记账（LLM 解析）、查询、提醒。账目、设定和提醒都存在 Postgres。
 
 ## 文件结构
 
@@ -10,7 +10,7 @@ config.py              读取设定（.env 或 .env.test）
 
 bot/                   所有"和 Telegram 打交道"的代码：指令、按钮、定时任务
   common.py            共用的东西：门卫 @approved_only / @admin_only、session、统计、logging
-  admin.py             /start /users /approve /reject /setsheet /model /status
+  admin.py             /start /users /approve /reject /model /status
   expenses.py          记账聊天、按钮（保存/删除/冲突）、/undo
   reminders.py         /remind /addweekly 等 + 每天 9am 的提醒任务
   recurring.py         每月订阅自动记账
@@ -22,8 +22,7 @@ core/                  数据和逻辑，完全不知道 Telegram 的存在
   users.py             用户与审批
   recurring.py         订阅项目（数据）
   reminders/           新提醒引擎：schedule.py（算时间）· service.py（增删查，Telegram 和将来的网站共用）· engine.py（每分钟检查、发送、重试）
-  expense_store.py     账目的"窗口"：bot 只通过它读写账目（现在后面接 Google Sheets，以后换 Postgres）
-  sheets.py            Google Sheets 读写
+  expense_store.py     账目：每人每天一行（expenses 表），保存/查询/删除/撤销/月汇总。bot 只通过它读写账目
   llm.py               OpenRouter（把一句话解析成账目）
 
 migrations/            数据库升级文件（001_baseline、002 新提醒表、003 搬旧数据），bot 启动时自动执行
@@ -58,6 +57,6 @@ DEPLOY.md              部署到 Tencent 的完整步骤（照着做）
 $env:PYTHONUTF8 = "1"
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v
 ```
-不需要额外安装任何东西。测试用的是假的 Telegram 和假的 Google Sheets，数据库只连本机测试库。
+不需要额外安装任何东西。测试用的是假的 Telegram，数据库只连本机测试库。
 
-不要运行 `test_sheets.py`：它会真的去 Google Drive 建表格。
+从旧的 Google Sheet / Excel 导入历史账目：`scripts/import_xlsx.py`（用法见文件开头的说明和 DEPLOY.md 的阶段 7.4）。

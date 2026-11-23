@@ -18,3 +18,7 @@ backups/
 *.tar
 *.sql
 !migrations/*.sql
+
+# personal money data: never commit exports
+*.xlsx
+*.csv

@@ -109,7 +109,7 @@ async def set_recurring_time(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def run_recurring_check(context: ContextTypes.DEFAULT_TYPE):
     telegram_id = context.job.data
     user_info = get_user(telegram_id)
-    if not user_info or not user_info.get("approved") or not user_info.get("sheet_id"):
+    if not user_info or not user_info.get("approved"):
         return
 
     today = myt_now()
@@ -125,7 +125,7 @@ async def run_recurring_check(context: ContextTypes.DEFAULT_TYPE):
     parsed = {"other": total_amount, "remarks": remarks}
 
     try:
-        await asyncio.to_thread(store.save_day, user_info["sheet_id"], parsed, target_date, {"other": "add"})
+        await asyncio.to_thread(store.save_day, telegram_id, parsed, target_date, {"other": "add"})
     except Exception as e:
         logger.error(f"Recurring auto-log failed for {telegram_id}: {e}", exc_info=True)
         return

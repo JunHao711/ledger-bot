@@ -17,7 +17,7 @@ from config import ADMIN_TELEGRAM_ID
 from core import expense_store as store
 from core import llm
 from core.llm import parse_expense, switch_model
-from core.users import is_approved, get_user
+from core.users import is_approved
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +30,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # get your ID and check if approved user in db
     if not is_approved(telegram_id):
         await update.message.reply_text("⛔ You are not approved to use this bot.")
-        return
-
-    # get your google sheets
-    user_info = get_user(telegram_id)
-    sheet_id = user_info.get("sheet_id")
-
-    if not sheet_id:
-        await update.message.reply_text("⚠️ Your sheet is not linked yet. Please contact the admin.")
         return
 
     message = update.message.text
@@ -79,7 +71,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         month = parsed.get("month") or llm.myt_now().strftime("%Y-%m")
         processing_msg = await update.message.reply_text("📊 Analysing your monthly data... / 正在分析月度数据...")
         try:
-            summary = await asyncio.to_thread(store.month_summary, sheet_id, month)
+            summary = await asyncio.to_thread(store.month_summary, telegram_id, month)
             text = format_monthly_summary(summary)
             if not summary.get("error"):
                 insight = await asyncio.to_thread(llm.get_financial_insight, summary)
@@ -93,7 +85,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── QUERY ──
     if intent == "query":
-        existing = await asyncio.to_thread(store.get_day, sheet_id, target_date)
+        existing = await asyncio.to_thread(store.get_day, telegram_id, target_date)
         await update.message.reply_text(
             format_query_reply(existing, target_date),
             parse_mode="Markdown"
@@ -102,11 +94,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── DELETE ──
     if intent == "delete":
-        existing = await asyncio.to_thread(store.get_day, sheet_id, target_date)
+        existing = await asyncio.to_thread(store.get_day, telegram_id, target_date)
         sessions[telegram_id] = {
             "intent": "delete",
             "parsed": parsed,
-            "sheet_id": sheet_id,
             "target_date": target_date,
             "existing": existing
         }
@@ -126,13 +117,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(format_nothing_found(), parse_mode="Markdown")
         return
 
-    existing = await asyncio.to_thread(store.get_day, sheet_id, target_date)
+    existing = await asyncio.to_thread(store.get_day, telegram_id, target_date)
     conflicts = store.detect_conflicts(parsed, existing)
 
     sessions[telegram_id] = {
         "intent": "log",
         "parsed": parsed,
-        "sheet_id": sheet_id,
         "target_date": target_date,
         "existing": existing,
         "conflicts": conflicts,
@@ -225,7 +215,6 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         scope = parsed.get("delete_scope")
         field = parsed.get("edit_field")
         target_date = session_data["target_date"]
-        sheet_id = session_data["sheet_id"]
 
         day_label = date_label(target_date)
 
@@ -239,10 +228,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         async def delete_in_background():
             try:
                 if scope == "row" or not field:
-                    await asyncio.to_thread(store.delete_day, sheet_id, target_date)
+                    await asyncio.to_thread(store.delete_day, telegram_id, target_date)
                     await query.edit_message_text(f"🗑️ *Deleted all expenses for {day_label}.*", parse_mode="Markdown")
                 else:
-                    await asyncio.to_thread(store.delete_field, sheet_id, target_date, field)
+                    await asyncio.to_thread(store.delete_field, telegram_id, target_date, field)
                     await query.edit_message_text(f"🗑️ *Deleted {fmt_field(field)} for {day_label}.*", parse_mode="Markdown")
             except Exception as e:
                 print(f"Background delete error: {e}")
@@ -308,27 +297,26 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "save_confirm":
         # Instantly confirm to user
         await query.edit_message_text(
-            "✅ *Saved!* Writing to your Google Sheet...",
+            "✅ *Saved!* Writing your entry...",
             parse_mode="Markdown"
         )
         session_data = sessions.pop(telegram_id)
 
-        # Write to sheet in background
+        # Write to the database in background
         async def write_in_background():
             try:
                 await asyncio.to_thread(
                     store.save_day,
-                    session_data["sheet_id"],
+                    telegram_id,
                     session_data["parsed"],
                     session_data["target_date"],
                     session_data.get("resolved", {})
                 )
                 last_actions[telegram_id] = {
-                    "sheet_id": session_data["sheet_id"],
                     "target_date": session_data["target_date"],
                     "snapshot": session_data["existing"]
                 }
-                text = "✅ *Saved to your Google Sheet!*"
+                text = "✅ *Saved!*"
                 usage = session_data.get("usage")
                 if usage:
                     text += (
@@ -365,7 +353,7 @@ async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⚠️ Nothing to undo.")
         return
     try:
-        await asyncio.to_thread(store.revert_day, action["sheet_id"], action["target_date"], action["snapshot"])
+        await asyncio.to_thread(store.revert_day, telegram_id, action["target_date"], action["snapshot"])
     except Exception as e:
         logger.error(f"Undo failed for {telegram_id}: {e}", exc_info=True)
         last_actions[telegram_id] = action

@@ -154,8 +154,8 @@ def _weekly_pending(telegram_id, description, weekdays, time_str):
             "lead_days": [0], "first": next_fire(rule, _now())}, None
 
 
-def _remember(pending: dict) -> str:
-    """Keep a preview / confirmation until the user presses a button. Returns the token put on the buttons."""
+def remember_pending(pending: dict) -> str:
+    """Keep a preview / confirmation until the user presses a button (also used by /reject in bot/admin.py). Returns the token put on the buttons."""
     now = time_module.time()
     for token in [k for k, v in pending_reminders.items() if now - v["created"] > PENDING_TTL]:
         pending_reminders.pop(token, None)
@@ -164,15 +164,15 @@ def _remember(pending: dict) -> str:
     return token
 
 
-def _buttons(first_label: str, first_data: str, token: str, second_data: str) -> InlineKeyboardMarkup:
+def confirm_buttons(first_label: str, first_data: str, token: str, second_data: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton(first_label, callback_data=f"{first_data}:{token}"),
                                   InlineKeyboardButton("❌ Cancel", callback_data=f"{second_data}:{token}")]])
 
 
 async def _send_preview(message, pending: dict):
     """Show the preview with Save / Cancel. Nothing is saved until the user presses Save."""
-    token = _remember(pending)
-    await message.reply_text(_preview_text(pending), reply_markup=_buttons("✅ Save", "rem_save", token, "rem_cancel"))
+    token = remember_pending(pending)
+    await message.reply_text(_preview_text(pending), reply_markup=confirm_buttons("✅ Save", "rem_save", token, "rem_cancel"))
 
 
 async def propose_once(message, telegram_id, description, date_str, time_str=None, lead_days=None):
@@ -308,9 +308,9 @@ async def _confirm_delete(message, telegram_id: int, number: int, kind: str = No
         return
     rule = match[0]
     summary = f"{_describe(rule)} — {rule['message']}"
-    token = _remember({"kind": "delete", "telegram_id": telegram_id, "rule_id": str(rule["id"]), "summary": summary})
+    token = remember_pending({"kind": "delete", "telegram_id": telegram_id, "rule_id": str(rule["id"]), "summary": summary})
     await message.reply_text(f"🗑️ Delete this reminder? / 要删除这个提醒吗？\n\n{summary}",
-                             reply_markup=_buttons("🗑️ Delete", "rem_del", token, "rem_nodel"))
+                             reply_markup=confirm_buttons("🗑️ Delete", "rem_del", token, "rem_nodel"))
 
 
 @approved_only

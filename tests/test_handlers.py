@@ -66,7 +66,7 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         wipe()
         pending_reminders.clear()
         users.add_pending_user(OK_USER, "ok", "Ok User")
-        users.approve_user(OK_USER, "sheet-x")        # an approved user also gets the lunar reminder (number 1)
+        users.approve_user(OK_USER)        # an approved user also gets the lunar reminder (number 1)
         users.add_pending_user(NOT_OK_USER, "no", "No User")
 
     def tearDown(self):

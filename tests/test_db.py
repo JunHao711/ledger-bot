@@ -32,9 +32,9 @@ class Users(unittest.TestCase):
         users.add_pending_user(TEST_USER, "tester", "Test User")
         self.assertTrue(users.is_pending(TEST_USER))
         self.assertFalse(users.is_approved(TEST_USER))
-        users.approve_user(TEST_USER, "sheet-123")
+        users.approve_user(TEST_USER)
         self.assertTrue(users.is_approved(TEST_USER))
-        self.assertEqual(users.get_user(TEST_USER)["sheet_id"], "sheet-123")
+        self.assertEqual(users.get_user(TEST_USER), {"username": "tester", "full_name": "Test User", "approved": True})
         self.assertIn(str(TEST_USER), users.get_all_users())
         users.reject_user(TEST_USER)
         self.assertIsNone(users.get_user(TEST_USER))
@@ -42,8 +42,8 @@ class Users(unittest.TestCase):
     def test_an_approved_user_gets_the_lunar_reminder_exactly_once(self):
         users.add_pending_user(TEST_USER, "tester", "Test User")
         self.assertEqual(service.list_for(TEST_USER), [])                     # pending users have none
-        users.approve_user(TEST_USER, "sheet-1")
-        users.approve_user(TEST_USER, "sheet-2")                               # approving again must not add another
+        users.approve_user(TEST_USER)
+        users.approve_user(TEST_USER)                               # approving again must not add another
         [rule] = service.list_for(TEST_USER)
         self.assertEqual((rule["kind"], rule["lunar_days"], rule["lead_days"]), ("lunar", [1, 15], [1, 3]))
         users.reject_user(TEST_USER)

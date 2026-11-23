@@ -1,4 +1,4 @@
-"""The Yes/No/Save buttons (bot.expenses.handle_callback). Telegram and Google Sheets are replaced by fakes.
+"""The Yes/No/Save buttons (bot.expenses.handle_callback). Telegram and the database functions are replaced by fakes.
 
 Regression guard for the old bug: `import asyncio` inside handle_callback made the delete button crash.
 """
@@ -47,7 +47,7 @@ class Buttons(unittest.IsolatedAsyncioTestCase):
         return query, None
 
     def delete_session(self, scope, field):
-        sessions[USER] = {"intent": "delete", "sheet_id": "fake", "target_date": "2026-11-21", "existing": {},
+        sessions[USER] = {"intent": "delete", "target_date": "2026-11-21", "existing": {},
                           "parsed": {"delete_scope": scope, "edit_field": field}}
 
     async def test_delete_whole_day(self):
@@ -59,11 +59,11 @@ class Buttons(unittest.IsolatedAsyncioTestCase):
     async def test_delete_one_field(self):
         self.delete_session("field", "lunch")
         query, fake = await self.press("delete_confirm", "delete_field")
-        fake.assert_called_once_with("fake", "2026-11-21", "lunch")
+        fake.assert_called_once_with(USER, "2026-11-21", "lunch")
         self.assertIn("Deleted", last_text(query))
 
     async def test_save(self):
-        sessions[USER] = {"intent": "log", "sheet_id": "fake", "target_date": "2026-11-21", "existing": {"lunch": 5},
+        sessions[USER] = {"intent": "log", "target_date": "2026-11-21", "existing": {"lunch": 5},
                           "parsed": {"lunch": 8, "remarks": None}, "resolved": {},
                           "usage": {"prompt": 1, "completion": 1, "total": 2}}
         query, fake = await self.press("save_confirm", "save_day")
@@ -83,7 +83,7 @@ class Buttons(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Session expired", last_text(query))
 
     async def test_conflict_then_confirmation(self):
-        sessions[USER] = {"intent": "log", "sheet_id": "fake", "target_date": "2026-11-21", "existing": {"lunch": 10},
+        sessions[USER] = {"intent": "log", "target_date": "2026-11-21", "existing": {"lunch": 10},
                           "parsed": {"lunch": 8}, "conflicts": [{"field": "lunch", "old_value": 10, "new_value": 8}],
                           "resolved": {}}
         query, _ = await self.press("conflict_add_lunch")

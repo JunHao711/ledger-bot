@@ -1,6 +1,4 @@
 python-telegram-bot[job-queue]==22.7
-google-api-python-client==2.196.0
-google-auth==2.53.0
 python-dotenv==1.2.2
 openai==2.38.0
 lunardate==0.3.0

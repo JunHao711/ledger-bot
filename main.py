@@ -2,11 +2,11 @@
 
 Where things live:
   bot/   everything that talks to Telegram (commands, buttons, scheduled jobs)
-  core/  data and logic that knows nothing about Telegram (database, users, reminders, Google Sheets, LLM)
+  core/  data and logic that knows nothing about Telegram (database, users, expenses, reminders, LLM)
 """
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, CallbackQueryHandler, filters
 
-from bot.admin import start, list_users, approve, reject, set_sheet, model_command, status
+from bot.admin import start, list_users, approve, reject, handle_reject_callback, model_command, status
 from bot.expenses import handle_message, handle_callback, undo
 from bot.guide import guide
 from bot.recurring import (
@@ -27,7 +27,6 @@ COMMANDS = [
     ("approve", approve),
     ("reject", reject),
     ("guide", guide),
-    ("setsheet", set_sheet),
     ("status", status),
     ("addrecurring", add_recurring),
     ("listrecurring", list_recurring),
@@ -61,6 +60,7 @@ def build_app():
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)) # call if normal text
     # buttons: the reminder Save/Cancel buttons first (callback data starts with rem_), then every other button
     app.add_handler(CallbackQueryHandler(handle_reminder_callback, pattern=r"^rem_(save|cancel|del|nodel):"))
+    app.add_handler(CallbackQueryHandler(handle_reject_callback, pattern=r"^usr_(del|keep):"))   # /reject confirmation
     app.add_handler(CallbackQueryHandler(handle_callback)) # call if press button
 
     for uid, info in get_all_users().items():

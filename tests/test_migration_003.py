@@ -33,7 +33,7 @@ class CopyOldReminders(MigrationTestCase):
         return cur.fetchall()
 
     def test_applied_in_order(self):
-        self.assertEqual(self.applied, ["001_baseline", "002_reminder_rules", "003_copy_old_reminders"])
+        self.assertEqual(self.applied[:3], ["001_baseline", "002_reminder_rules", "003_copy_old_reminders"])
 
     def test_one_off_reminders_keep_their_old_behaviour(self):
         today = date.today()

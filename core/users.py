@@ -23,57 +23,70 @@ def is_pending(telegram_id: int) -> bool:
 def add_pending_user(telegram_id: int, username: str, full_name: str):
     with db_cursor(commit=True) as cur:
         cur.execute(
-            """INSERT INTO users (telegram_id, username, full_name, approved, sheet_id)
-               VALUES (%s, %s, %s, FALSE, NULL)
+            """INSERT INTO users (telegram_id, username, full_name, approved)
+               VALUES (%s, %s, %s, FALSE)
                ON CONFLICT (telegram_id) DO NOTHING""",
             (telegram_id, username, full_name)
         )
 
 
-def approve_user(telegram_id: int, sheet_id: str):
+def approve_user(telegram_id: int):
     # ponytail: UPDATE-only (no upsert) — matches the original JSON behaviour,
     # which silently no-ops if the user row doesn't already exist.
     with db_cursor(commit=True) as cur:
         cur.execute(
-            "UPDATE users SET approved = TRUE, sheet_id = %s WHERE telegram_id = %s",
-            (sheet_id, telegram_id)
+            "UPDATE users SET approved = TRUE WHERE telegram_id = %s",
+            (telegram_id,)
         )
         found = cur.rowcount > 0
     if found:
         ensure_default_lunar(telegram_id)  # the lunar-date reminder every approved user has (3 and 1 day before)
 
 
-def reject_user(telegram_id: int):
+class UserHasExpenses(Exception):
+    """The user still has expenses. The database refuses to delete such a user on purpose (see migration 004)."""
+
+
+def expense_summary(telegram_id: int) -> tuple:
+    """(number of days with an expense row, total amount) -- shown to the admin before deleting a user."""
+    with db_cursor() as cur:
+        cur.execute("SELECT count(*), COALESCE(sum(breakfast + lunch + dinner + other), 0) "
+                    "FROM expenses WHERE telegram_id = %s", (telegram_id,))
+        days, total = cur.fetchone()
+        return days, total
+
+
+def reject_user(telegram_id: int, delete_expenses: bool = False):
+    """Delete a user. A user who has expenses is only deleted when the caller explicitly says so; the expenses and
+    the user go in ONE transaction (all or nothing)."""
     with db_cursor(commit=True) as cur:
+        if delete_expenses:
+            cur.execute("DELETE FROM expenses WHERE telegram_id = %s", (telegram_id,))
+        else:
+            cur.execute("SELECT count(*) FROM expenses WHERE telegram_id = %s", (telegram_id,))
+            if cur.fetchone()[0]:
+                raise UserHasExpenses(telegram_id)
         cur.execute("DELETE FROM users WHERE telegram_id = %s", (telegram_id,))
 
 
 def get_user(telegram_id: int) -> dict:
     with db_cursor() as cur:
         cur.execute(
-            "SELECT username, full_name, approved, sheet_id FROM users WHERE telegram_id = %s",
+            "SELECT username, full_name, approved FROM users WHERE telegram_id = %s",
             (telegram_id,)
         )
         row = cur.fetchone()
         if not row:
             return None
-        username, full_name, approved, sheet_id = row
-        return {"username": username, "full_name": full_name, "approved": approved, "sheet_id": sheet_id}
+        username, full_name, approved = row
+        return {"username": username, "full_name": full_name, "approved": approved}
 
 
 def get_all_users() -> dict:
     with db_cursor() as cur:
-        cur.execute("SELECT telegram_id, username, full_name, approved, sheet_id FROM users")
+        cur.execute("SELECT telegram_id, username, full_name, approved FROM users")
         rows = cur.fetchall()
         return {
-            str(tid): {"username": username, "full_name": full_name, "approved": approved, "sheet_id": sheet_id}
-            for tid, username, full_name, approved, sheet_id in rows
+            str(tid): {"username": username, "full_name": full_name, "approved": approved}
+            for tid, username, full_name, approved in rows
         }
-
-
-def set_user_sheet(telegram_id: int, sheet_id: str):
-    with db_cursor(commit=True) as cur:
-        cur.execute(
-            "UPDATE users SET sheet_id = %s WHERE telegram_id = %s",
-            (sheet_id, telegram_id)
-        )

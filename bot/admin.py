@@ -1,14 +1,15 @@
-"""Admin and user-onboarding commands: /start /users /approve /reject /setsheet /model /status."""
+"""Admin and user-onboarding commands: /start /users /approve /reject /model /status."""
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 
-from bot.common import admin_only, bot_start_time, daily_tokens, stats
+from bot.common import admin_only, bot_start_time, daily_tokens, stats, pending_reminders
+from bot.reminders import remember_pending, confirm_buttons
 from bot.recurring import schedule_recurring_job
 from config import ADMIN_TELEGRAM_ID
 from core import llm
 from core.users import (
     is_approved, is_pending, add_pending_user,
-    approve_user, reject_user, get_user, get_all_users, set_user_sheet
+    approve_user, reject_user, get_user, get_all_users, expense_summary
 )
 
 
@@ -18,7 +19,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if telegram_id == ADMIN_TELEGRAM_ID:
         if not is_approved(telegram_id):
-            approve_user(telegram_id, sheet_id=None)
+            approve_user(telegram_id)
         await update.message.reply_text(
             "👋 Welcome back!\n\n"
             "Just send me your expenses naturally, like:\n"
@@ -91,17 +92,29 @@ async def approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if user_info["approved"]:
         await update.message.reply_text("User is already approved.")
         return
-    approve_user(target_id, sheet_id=None)
-    await update.message.reply_text(
-        f"✅ {user_info['full_name']} approved!\n\n"
-        f"Now create a Google Sheet for them and run:\n"
-        f"`/setsheet {target_id} <sheet_id>`",
-        parse_mode="Markdown"
-    )
+    approve_user(target_id)
+    schedule_recurring_job(context.job_queue, target_id)       # their monthly auto-logged expenses (if they add any)
+    await update.message.reply_text(f"✅ {user_info['full_name']} approved! They can start logging expenses now.")
     await context.bot.send_message(
         chat_id=target_id,
-        text="✅ Your access has been approved! You'll be notified once your sheet is ready."
+        text=(
+            "✅ Your access has been approved!\n\n"
+            "Send me your expenses naturally, like:\n"
+            "• `lunch nasi lemak 8, dinner mamak 15`\n"
+            "• `吃了麦当劳 23块`"
+        ),
+        parse_mode="Markdown"
     )
+
+
+async def _remove_user(bot, target_id: int, name: str, delete_expenses: bool) -> str:
+    """Delete the user and tell them. Returns the message for the admin."""
+    reject_user(target_id, delete_expenses=delete_expenses)
+    try:
+        await bot.send_message(chat_id=target_id, text="❌ Your access request was not approved.")
+    except Exception:
+        pass                      # the user may have blocked the bot; they are removed either way
+    return f"❌ {name} rejected and removed."
 
 
 @admin_only
@@ -114,38 +127,42 @@ async def reject(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user_info:
         await update.message.reply_text("User not found.")
         return
-    reject_user(target_id)
-    await update.message.reply_text(f"❌ {user_info['full_name']} rejected and removed.")
-    await context.bot.send_message(
-        chat_id=target_id,
-        text="❌ Your access request was not approved."
-    )
+    days, total = expense_summary(target_id)
+    if days:     # money history: never deleted without asking first
+        token = remember_pending({"kind": "reject_user", "telegram_id": update.effective_user.id,
+                                  "target_id": target_id, "name": user_info["full_name"]})
+        await update.message.reply_text(
+            f"⚠️ {user_info['full_name']} has {days} days of expenses (total RM {total:.2f}).\n"
+            f"Removing this user will PERMANENTLY DELETE all of them.\n"
+            f"删除这个用户会永久删除他的全部账目，要继续吗？",
+            reply_markup=confirm_buttons("🗑️ Delete user + expenses", "usr_del", token, "usr_keep"))
+        return
+    await update.message.reply_text(await _remove_user(context.bot, target_id, user_info["full_name"], False))
 
 
-@admin_only
-async def set_sheet(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if len(context.args) < 2:
-        await update.message.reply_text("Usage: /setsheet <telegram_id> <sheet_id>")
+async def handle_reject_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """The two buttons under the /reject confirmation. Only the admin who asked can press them."""
+    query = update.callback_query
+    action, _, token = query.data.partition(":")
+    pending = pending_reminders.get(token)
+    if pending is None:
+        await query.answer()
+        await query.edit_message_text("⚠️ This confirmation has expired. Send /reject again.\n确认已过期，请重新发送 /reject。")
         return
-    target_id = int(context.args[0])
-    sheet_id = context.args[1]
-    user_info = get_user(target_id)
-    if not user_info:
-        await update.message.reply_text("User not found.")
+    if pending["telegram_id"] != query.from_user.id:
+        await query.answer("Only the admin can do this.", show_alert=True)
         return
-    set_user_sheet(target_id, sheet_id)
-    schedule_recurring_job(context.job_queue, target_id)
-    await update.message.reply_text(f"✅ Sheet linked for {user_info['full_name']}!")
-    await context.bot.send_message(
-        chat_id=target_id,
-        text=(
-            "✅ Your expense sheet is ready!\n\n"
-            "Send me your expenses naturally, like:\n"
-            "• `lunch nasi lemak 8, dinner mamak 15`\n"
-            "• `吃了麦当劳 23块`"
-        ),
-        parse_mode="Markdown"
-    )
+    await query.answer()
+    pending_reminders.pop(token, None)
+    if action == "usr_keep":
+        await query.edit_message_text("❌ Cancelled. Nothing was deleted.\n已取消，没有删除。")
+        return
+    try:
+        text = await _remove_user(context.bot, pending["target_id"], pending["name"], True)
+    except Exception as e:
+        await query.edit_message_text(f"⚠️ Could not delete: {e}\n删除失败，数据没有被改动。")
+        return
+    await query.edit_message_text(text + "\nTheir expenses were deleted too.\n他的账目也已一并删除。")
 
 
 AVAILABLE_MODELS = [
