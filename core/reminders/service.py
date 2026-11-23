@@ -23,11 +23,24 @@ def _leads(lead_days) -> list:
     return leads
 
 
+def _whatsapp_number(telegram_id: int):
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT whatsapp_number FROM users WHERE telegram_id = %s", (telegram_id,))
+        row = cur.fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
 def _insert(rule: dict, now: datetime) -> str:
     if not rule["message"] or not str(rule["message"]).strip():
         raise ValueError("a reminder needs a message")
     if rule["channel"] not in ("telegram", "whatsapp"):
         raise ValueError("channel must be telegram or whatsapp")
+    if rule["channel"] == "whatsapp" and not _whatsapp_number(rule["telegram_id"]):
+        raise ValueError("set your WhatsApp number first with /setwhatsapp")
     first = next_fire(rule, now)
     if first is None:
         raise ValueError("that time has already passed: the reminder would never fire")

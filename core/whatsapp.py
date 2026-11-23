@@ -6,9 +6,14 @@ linked to one WAHA session called "default".
 Session states WAHA reports: NOT_CREATED (ours: no such session yet), STOPPED, STARTING, SCAN_QR_CODE (waiting for
 someone to scan), WORKING (linked and ready), FAILED.
 """
+import asyncio
 import json
+import random
+import re
+import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 import config
 
@@ -91,3 +96,75 @@ def qr_png() -> bytes:
     if code != 200 or not raw.startswith(b"\x89PNG"):
         raise WhatsAppError(f"no QR code available right now (HTTP {code})")
     return raw
+
+
+NUMBER_HELP = ("⚠️ I couldn't read that number. Use digits with the country code, e.g. 60123456789 or +60 12-345 6789 "
+               "(a leading 0 means Malaysia).\n号码格式不对。请写国家区号开头的数字，例如 60123456789；0 开头视为马来西亚。")
+
+
+def normalize_number(text, default_country: str = "60") -> str:
+    """'+60 12-345 6789' / '012-345 6789' / '60123456789' -> '60123456789'. Raises ValueError with a helpful message."""
+    digits = re.sub(r"[\s\-().]", "", str(text or ""))
+    if not re.fullmatch(r"\+?\d+", digits):
+        raise ValueError(NUMBER_HELP)
+    if digits.startswith("+"):
+        digits = digits[1:]
+    elif digits.startswith("00"):
+        digits = digits[2:]
+    elif digits.startswith("0"):                      # a local number: 0123456789 -> 60123456789
+        digits = default_country + digits[1:]
+    if not 8 <= len(digits) <= 15:
+        raise ValueError(NUMBER_HELP)
+    return digits
+
+
+def check_number(number: str) -> bool:
+    """Is this number registered on WhatsApp? (Sending to a number that is not would only fail later.)"""
+    query = urllib.parse.urlencode({"phone": number, "session": SESSION})
+    code, raw = _call("GET", f"/api/contacts/check-exists?{query}")
+    if code == 422:
+        raise WhatsAppError("WhatsApp is not connected right now. Run /linkwhatsapp first.")
+    if code != 200:
+        raise WhatsAppError(f"could not check the number (HTTP {code})")
+    return bool(_json(raw).get("numberExists"))
+
+
+def _typing_pause(text: str) -> float:
+    """How long a person would take to type this (1 to 4 s) plus a little randomness: we never answer instantly."""
+    return min(1.0 + len(text) / 40, 4.0) + random.uniform(0.0, 1.0)
+
+
+def send_text(number: str, text: str):
+    """Send a WhatsApp text to a phone number (digits only). Shows 'typing...' first, as WAHA recommends against bans;
+    that part is best effort: if it fails the message is still sent."""
+    chat_id = f"{number}@c.us"
+    try:
+        _call("POST", "/api/startTyping", {"session": SESSION, "chatId": chat_id})
+        time.sleep(_typing_pause(text))
+        _call("POST", "/api/stopTyping", {"session": SESSION, "chatId": chat_id})
+    except WhatsAppError:
+        pass
+    code, raw = _call("POST", "/api/sendText", {"session": SESSION, "chatId": chat_id, "text": text})
+    if code in (200, 201):
+        return
+    if code == 422:
+        raise WhatsAppError("WhatsApp is not connected (the session is not linked or not running). Run /linkwhatsapp.")
+    raise WhatsAppError(f"WhatsApp refused the message (HTTP {code}): {raw[:120].decode('utf-8', 'replace')}")
+
+
+MIN_GAP = 5.0               # seconds between two WhatsApp sends: a person does not send messages back to back
+_last_send = 0.0
+
+
+async def send_throttled(number: str, text: str):
+    """What the reminder engine calls to deliver on WhatsApp: keeps a minimum gap between sends, then send_text."""
+    global _last_send
+    if not number:
+        raise WhatsAppError("no WhatsApp number is set for this user (use /setwhatsapp)")
+    wait = MIN_GAP - (time.monotonic() - _last_send)
+    if wait > 0:
+        await asyncio.sleep(wait)
+    try:
+        await asyncio.to_thread(send_text, number, text)
+    finally:
+        _last_send = time.monotonic()

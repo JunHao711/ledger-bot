@@ -142,14 +142,57 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await self.tick(T(2026, 11, 22, 9, 0, 30))
         self.assertEqual(len(self.tg.mine()), 1)
 
-    async def test_unknown_channel_is_a_failure_not_a_crash(self):
+    async def test_a_channel_without_a_sender_is_a_failure_not_a_crash(self):
+        users.set_whatsapp_number(U, "60123456789")
         service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
-        r = await self.tick(T(2026, 11, 22, 14, 0, 30))
+        r = await self.tick(T(2026, 11, 22, 14, 0, 30))                        # self.senders has no "whatsapp" yet
         self.assertEqual((r.sent, r.retrying), (0, 1))
         self.assertIn("no sender for channel 'whatsapp'", deliveries()[0][2])
-        self.senders["whatsapp"] = self.tg                                     # the channel comes online later...
+        whatsapp_sent = []
+
+        async def whatsapp_sender(recipient, text):
+            whatsapp_sent.append(recipient)
+        self.senders["whatsapp"] = whatsapp_sender                             # the channel comes online later...
         await self.tick(T(2026, 11, 22, 14, 3))
-        self.assertEqual(len(self.tg.mine()), 1)                               # ...and the waiting message goes out
+        self.assertEqual(whatsapp_sent, ["60123456789"])                       # ...and the waiting message goes out
+        self.assertEqual(self.tg.mine(), [])                                   # and never on Telegram
+
+    async def test_a_whatsapp_reminder_goes_to_the_users_number_not_their_telegram_id(self):
+        users.set_whatsapp_number(U, "60123456789")
+        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
+        service.add_once(U, "tg", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13))
+        sent = []
+
+        async def whatsapp_sender(recipient, text):
+            sent.append((recipient, text))
+        self.senders["whatsapp"] = whatsapp_sender
+        await self.tick(T(2026, 11, 22, 14, 0, 30))
+        self.assertEqual([r for r, _ in sent], ["60123456789"])
+        self.assertIn("wa", sent[0][1])
+        self.assertEqual(len(self.tg.mine()), 1)                               # the other reminder stayed on Telegram
+        self.assertIn("tg", self.tg.mine()[0])
+
+    async def test_a_number_removed_after_the_reminder_was_made_fails_visibly(self):
+        users.set_whatsapp_number(U, "60123456789")
+        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
+        users.set_whatsapp_number(U, None)
+        sent = []
+
+        async def whatsapp_sender(recipient, text):
+            if not recipient:
+                raise RuntimeError("no WhatsApp number is set for this user")
+            sent.append(recipient)
+        self.senders["whatsapp"] = whatsapp_sender
+        r = await self.tick(T(2026, 11, 22, 14, 0, 30))
+        self.assertEqual((r.sent, r.retrying), (0, 1))                         # retried, then reported to the admin
+        self.assertIn("no WhatsApp number", deliveries()[0][2])
+
+    def test_a_whatsapp_reminder_cannot_be_created_without_a_number(self):
+        with self.assertRaisesRegex(ValueError, "setwhatsapp"):
+            service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
+        with self.assertRaisesRegex(ValueError, "setwhatsapp"):
+            service.add_weekly(U, "wa", [0], time(9, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
+        self.assertEqual(service.list_for(U), [])
 
     async def test_a_rule_edited_after_scheduling_is_rescheduled(self):
         service.add_once(U, "moved", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13))

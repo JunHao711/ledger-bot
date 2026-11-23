@@ -45,10 +45,16 @@ def _fire_rule(cur, rule: dict, now: datetime) -> int:
         return 0
     late = now - fire.at
     status, error = ("skipped", "too late (the bot was down)") if late > TOO_LATE else ("pending", None)
+    recipient = str(rule["telegram_id"])
+    if rule["channel"] == "whatsapp":
+        # the number the user has NOW; empty if they removed it -> the send fails, is retried, then the admin is told
+        cur.execute("SELECT whatsapp_number FROM users WHERE telegram_id = %s", (rule["telegram_id"],))
+        row = cur.fetchone()
+        recipient = (row["whatsapp_number"] if row else None) or ""
     cur.execute(
         """INSERT INTO deliveries (rule_id, fire_at, channel, recipient, message, status, last_error, next_attempt_at)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (rule_id, fire_at) DO NOTHING""",
-        (rule["id"], fire.at, rule["channel"], str(rule["telegram_id"]), render(rule, fire), status, error, now))
+        (rule["id"], fire.at, rule["channel"], recipient, render(rule, fire), status, error, now))
     nxt = next_fire(rule, fire.at)
     cur.execute("UPDATE reminder_rules SET last_fired_at = %s, next_fire_at = %s, finished_at = %s WHERE id = %s",
                 (fire.at, nxt.at if nxt else None, now if (nxt is None and rule["kind"] == "once") else None,

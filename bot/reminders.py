@@ -15,6 +15,7 @@ from telegram.ext import ContextTypes
 
 from bot.common import approved_only, pending_reminders
 from config import ADMIN_TELEGRAM_ID
+from core import users, whatsapp
 from core.reminders import engine, service
 from core.reminders.schedule import MYT, lunar_name, next_fire
 
@@ -43,7 +44,9 @@ BAD_TIME = "⚠️ Invalid time. Use HH:MM, e.g. 09:30\n时间格式错误，请
 BAD_LEADS = "⚠️ Invalid advance days. Use whole numbers like 3 and 1.\n提前天数格式错误，请用整数，例如 3 和 1。"
 NEEDS_SPACE = ("⚠️ Put a space between the time and the text.\nExample: /remind 2026-12-01 09:30 pay rent\n"
                "时间和内容之间要有空格。例：/remind 2026-12-01 09:30 交房租")
-TIME_PASSED = "⚠️ That time has already passed, so the reminder would never fire.\n该时间已经过了，提醒不会响。"
+NO_WA_NUMBER = ("⚠️ Set your WhatsApp number first with /setwhatsapp <number>.\n"
+                "请先用 /setwhatsapp <号码> 设置你的 WhatsApp 号码。")
+TIME_PASSED ="⚠️ That time has already passed, so the reminder would never fire.\n该时间已经过了，提醒不会响。"
 
 
 def _now() -> datetime:
@@ -81,17 +84,20 @@ def _days_zh(weekdays) -> str:
 def _describe(rule: dict) -> str:
     """One short line for the reminder list."""
     hhmm = rule["time_of_day"].strftime("%H:%M")
+    mark = " 📱" if rule.get("channel") == "whatsapp" else ""        # 📱 = sent on WhatsApp, no mark = Telegram
     leads = list(rule["lead_days"])
     extra = "" if leads == [0] else f" ({_lead_label(leads)})"
     if rule["kind"] == "once":
-        return f"📅 {rule['once_date'].isoformat()} {hhmm}{extra}"
+        return f"📅 {rule['once_date'].isoformat()} {hhmm}{mark}{extra}"
     if rule["kind"] == "weekly":
-        return f"🔁 {', '.join(WEEKDAY_NAMES_EN[d] for d in rule['weekdays'])} {hhmm}"
+        return f"🔁 {', '.join(WEEKDAY_NAMES_EN[d] for d in rule['weekdays'])} {hhmm}{mark}"
     return f"🌕 农历{'、'.join(lunar_name(n) for n in rule['lunar_days'])} {hhmm}{extra}"
 
 
 def _preview_text(p: dict, question: bool = True) -> str:
     lines = ["📝 Reminder preview / 提醒预览" if question else "✅ Reminder saved / 提醒已保存", "", f"📌 {p['message']}"]
+    if p.get("channel") == "whatsapp":
+        lines.append("📱 Sent on WhatsApp / 通过 WhatsApp 发送")
     hhmm = p["time_of_day"].strftime("%H:%M")
     if p["kind"] == "once":
         lines += [f"📅 {p['once_date'].isoformat()} {hhmm} ({p['once_date'].strftime('%A')})",
@@ -107,8 +113,10 @@ def _preview_text(p: dict, question: bool = True) -> str:
 
 # ── building a preview (validation, nothing is saved yet) ───────────────────
 
-def _once_pending(telegram_id, description, date_str, time_str, lead_days):
+def _once_pending(telegram_id, description, date_str, time_str, lead_days, channel="telegram"):
     """Returns (pending, None) or (None, error_text)."""
+    if channel == "whatsapp" and not users.get_whatsapp_number(telegram_id):
+        return None, NO_WA_NUMBER
     if not description or not str(description).strip() or not date_str:
         return None, ONCE_USAGE
     try:
@@ -129,10 +137,12 @@ def _once_pending(telegram_id, description, date_str, time_str, lead_days):
     if first is None:
         return None, TIME_PASSED
     return {"kind": "once", "telegram_id": telegram_id, "message": str(description).strip(), "once_date": day,
-            "time_of_day": t, "lead_days": leads, "first": first}, None
+            "time_of_day": t, "lead_days": leads, "first": first, "channel": channel}, None
 
 
-def _weekly_pending(telegram_id, description, weekdays, time_str):
+def _weekly_pending(telegram_id, description, weekdays, time_str, channel="telegram"):
+    if channel == "whatsapp" and not users.get_whatsapp_number(telegram_id):
+        return None, NO_WA_NUMBER
     if not description or not str(description).strip() or not weekdays or not time_str:
         return None, ("⚠️ Please tell me what, which days, and what time.\n"
                       "请告诉我提醒内容、星期几和时间。\n"
@@ -145,13 +155,13 @@ def _weekly_pending(telegram_id, description, weekdays, time_str):
     except (ValueError, TypeError):
         return None, "⚠️ Invalid time or weekdays.\n时间或星期几格式错误。"
     message = str(description).strip()
-    if any(r["kind"] == "weekly" and r["message"].strip().lower() == message.lower()
+    if any(r["kind"] == "weekly" and r["channel"] == channel and r["message"].strip().lower() == message.lower()
            for r in service.list_for(telegram_id)):
         return None, (f"⚠️ A weekly reminder for '{message}' already exists. Delete it first with /delreminder.\n"
                       f"已经存在同名的每周提醒 '{message}'，请先用 /delreminder 删除。")
     rule = {"kind": "weekly", "weekdays": days, "time_of_day": t, "lead_days": [0]}
     return {"kind": "weekly", "telegram_id": telegram_id, "message": message, "weekdays": days, "time_of_day": t,
-            "lead_days": [0], "first": next_fire(rule, _now())}, None
+            "lead_days": [0], "first": next_fire(rule, _now()), "channel": channel}, None
 
 
 def remember_pending(pending: dict) -> str:
@@ -175,18 +185,18 @@ async def _send_preview(message, pending: dict):
     await message.reply_text(_preview_text(pending), reply_markup=confirm_buttons("✅ Save", "rem_save", token, "rem_cancel"))
 
 
-async def propose_once(message, telegram_id, description, date_str, time_str=None, lead_days=None):
-    """Used by the natural-language path ("提醒我7月1号交房租") and by /remind."""
-    pending, error = _once_pending(telegram_id, description, date_str, time_str, lead_days)
+async def propose_once(message, telegram_id, description, date_str, time_str=None, lead_days=None, channel="telegram"):
+    """Used by the natural-language path ("提醒我7月1号交房租") and by /remind and /remindwa."""
+    pending, error = _once_pending(telegram_id, description, date_str, time_str, lead_days, channel)
     if error:
         await message.reply_text(error)
     else:
         await _send_preview(message, pending)
 
 
-async def propose_weekly(message, telegram_id, description, weekdays, time_str):
-    """Used by the natural-language path ("星期一到五早上9点半提醒我交Parking fee") and by /addweekly."""
-    pending, error = _weekly_pending(telegram_id, description, weekdays, time_str)
+async def propose_weekly(message, telegram_id, description, weekdays, time_str, channel="telegram"):
+    """Used by the natural-language path ("星期一到五早上9点半提醒我交Parking fee") and by /addweekly and /addweeklywa."""
+    pending, error = _weekly_pending(telegram_id, description, weekdays, time_str, channel)
     if error:
         await message.reply_text(error)
     else:
@@ -221,10 +231,10 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
     try:
         if pending["kind"] == "once":
             service.add_once(pending["telegram_id"], pending["message"], pending["once_date"],
-                             pending["time_of_day"], pending["lead_days"])
+                             pending["time_of_day"], pending["lead_days"], channel=pending.get("channel", "telegram"))
         else:
             service.add_weekly(pending["telegram_id"], pending["message"], pending["weekdays"],
-                               pending["time_of_day"])
+                               pending["time_of_day"], channel=pending.get("channel", "telegram"))
     except ValueError as e:  # e.g. the time passed while the preview was open
         await query.edit_message_text(f"⚠️ Could not save: {e}\n无法保存。")
         return
@@ -233,12 +243,11 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
 
 # ── commands ─────────────────────────────────────────────────────────────────
 
-@approved_only
-async def remind(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def _remind(update: Update, context: ContextTypes.DEFAULT_TYPE, channel: str):
     telegram_id = update.effective_user.id
     args = context.args
     if len(args) < 2:
-        await update.message.reply_text(ONCE_USAGE)
+        await update.message.reply_text(ONCE_USAGE if channel == "telegram" else ONCE_USAGE.replace("/remind", "/remindwa"))
         return
     if TIME_GLUED_RE.match(args[1]):               # "14:01测试一次性": tell the user what is wrong
         await update.message.reply_text(NEEDS_SPACE)
@@ -246,14 +255,24 @@ async def remind(update: Update, context: ContextTypes.DEFAULT_TYPE):
     time_str, words = None, args[1:]
     if TIME_RE.match(args[1]):                    # /remind 2026-12-01 09:30 pay rent
         time_str, words = args[1], args[2:]
-    await propose_once(update.message, telegram_id, " ".join(words), args[0], time_str)
+    await propose_once(update.message, telegram_id, " ".join(words), args[0], time_str, channel=channel)
 
 
 @approved_only
-async def add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def remind(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _remind(update, context, "telegram")
+
+
+@approved_only
+async def remind_wa(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Same as /remind, but the reminder arrives on WhatsApp."""
+    await _remind(update, context, "whatsapp")
+
+
+async def _add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE, channel: str):
     telegram_id = update.effective_user.id
     if len(context.args) < 3:
-        await update.message.reply_text(WEEKLY_USAGE)
+        await update.message.reply_text(WEEKLY_USAGE if channel == "telegram" else WEEKLY_USAGE.replace("/addweekly", "/addweeklywa"))
         return
     time_str, days_str = context.args[0], context.args[1]
     if _parse_time(time_str) is None:
@@ -263,7 +282,18 @@ async def add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not weekdays:
         await update.message.reply_text(f"⚠️ Couldn't understand days: '{days_str}'\n无法识别星期：'{days_str}'\n\n{WEEKLY_USAGE}")
         return
-    await propose_weekly(update.message, telegram_id, " ".join(context.args[2:]), weekdays, time_str)
+    await propose_weekly(update.message, telegram_id, " ".join(context.args[2:]), weekdays, time_str, channel=channel)
+
+
+@approved_only
+async def add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _add_weekly(update, context, "telegram")
+
+
+@approved_only
+async def add_weekly_wa(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Same as /addweekly, but the reminder arrives on WhatsApp."""
+    await _add_weekly(update, context, "whatsapp")
 
 
 def _numbered(telegram_id: int, kind: str = None) -> list:
@@ -339,7 +369,7 @@ async def reminder_tick(context: ContextTypes.DEFAULT_TYPE, now: datetime = None
         await context.bot.send_message(chat_id=int(recipient), text=text)
 
     try:
-        result = await engine.run_tick(now or _now(), {"telegram": send_telegram})
+        result = await engine.run_tick(now or _now(), {"telegram": send_telegram, "whatsapp": whatsapp.send_throttled})
     except Exception:
         logger.error("Reminder tick failed", exc_info=True)
         return

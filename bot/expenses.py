@@ -59,10 +59,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # ── REMINDER ──
+    # only an explicit "whatsapp" from the AI makes a WhatsApp reminder; anything else stays on Telegram
+    channel = "whatsapp" if str(parsed.get("reminder_channel") or "").strip().lower() == "whatsapp" else "telegram"
+
     if intent == "reminder":
         await propose_once(
             update.message, telegram_id, parsed.get("reminder_description"), parsed.get("reminder_date"),
-            parsed.get("reminder_time"), parsed.get("reminder_lead_days")
+            parsed.get("reminder_time"), parsed.get("reminder_lead_days"), channel=channel
         )
         return
 
@@ -70,7 +73,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if intent == "recurring_reminder":
         await propose_weekly(
             update.message, telegram_id, parsed.get("reminder_description"),
-            parsed.get("reminder_weekdays"), parsed.get("reminder_time")
+            parsed.get("reminder_weekdays"), parsed.get("reminder_time"), channel=channel
         )
         return
 

@@ -5,6 +5,7 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import config
@@ -20,10 +21,14 @@ class FakeWaha:
     state = None
     qr_version = 0
     requests = []
+    registered = set()          # phone numbers that "exist on WhatsApp"
+    typing_broken = False       # startTyping / stopTyping answer 500
+    refuse = False              # sendText answers 400
 
     @classmethod
     def reset(cls, state=None):
         cls.state, cls.qr_version, cls.requests = state, 0, []
+        cls.registered, cls.typing_broken, cls.refuse = set(), False, False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -57,6 +62,17 @@ class Handler(BaseHTTPRequestHandler):
             if FakeWaha.state != "SCAN_QR_CODE":
                 return self._send(422, b"{}")
             return self._send(200, PNG + str(FakeWaha.qr_version).encode(), "image/png")
+        if method == "GET" and self.path.startswith("/api/contacts/check-exists"):
+            if FakeWaha.state != "WORKING":
+                return self._send(422, b"{}")
+            phone = parse_qs(urlparse(self.path).query)["phone"][0]
+            return self._send(200, json.dumps({"numberExists": phone in FakeWaha.registered}).encode())
+        if method == "POST" and self.path in ("/api/startTyping", "/api/stopTyping"):
+            return self._send(500 if FakeWaha.typing_broken else 201, b"{}")
+        if method == "POST" and self.path == "/api/sendText":
+            if FakeWaha.state != "WORKING":
+                return self._send(422, b"{}")
+            return self._send(400 if FakeWaha.refuse else 201, b'{"message":"bad"}' if FakeWaha.refuse else b"{}")
         self._send(404, b"{}")
 
     def do_GET(self):

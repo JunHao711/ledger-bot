@@ -90,3 +90,16 @@ def get_all_users() -> dict:
             str(tid): {"username": username, "full_name": full_name, "approved": approved}
             for tid, username, full_name, approved in rows
         }
+
+
+def set_whatsapp_number(telegram_id: int, number):
+    """Digits only (see core.whatsapp.normalize_number); None clears it. The database refuses anything else."""
+    with db_cursor(commit=True) as cur:
+        cur.execute("UPDATE users SET whatsapp_number = %s WHERE telegram_id = %s", (number, telegram_id))
+
+
+def get_whatsapp_number(telegram_id: int):
+    with db_cursor() as cur:
+        cur.execute("SELECT whatsapp_number FROM users WHERE telegram_id = %s", (telegram_id,))
+        row = cur.fetchone()
+        return row[0] if row else None

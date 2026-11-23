@@ -79,7 +79,8 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   "reminder_date": "YYYY-MM-DD" or null,
   "reminder_weekdays": array of ints (0=Mon..6=Sun) or null,
   "reminder_time": "HH:MM" (24h, MYT) or null,
-  "reminder_lead_days": array of ints or null
+  "reminder_lead_days": array of ints or null,
+  "reminder_channel": "whatsapp" or null
 }}
 
 ── INTENT RULES ─────────────────────────────────────────
@@ -111,6 +112,9 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
                     and reminder_time (HH:MM 24h MYT).
                     For every intent other than "reminder" and "recurring_reminder", reminder_weekdays and
                     reminder_time are null.
+  reminder_channel (only for "reminder" and "recurring_reminder"): "whatsapp" ONLY when the user explicitly asks to be
+                    reminded ON WhatsApp ("WhatsApp提醒我...", "remind me on WhatsApp ...", "用whatsapp提醒我...").
+                    In every other case null (the reminder then goes to Telegram). For every other intent null.
 
 ── DATE RULES ───────────────────────────────────────────
 - today = {today}
@@ -238,6 +242,12 @@ Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{curren
 
 Input: "every weekday at 9am remind me to stretch"
 Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"stretch","reminder_date":null,"reminder_weekdays":[0,1,2,3,4],"reminder_time":"09:00"}}
+
+Input: "用WhatsApp提醒我明天下午2点打电话给妈妈"
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"打电话给妈妈","reminder_date":"{tomorrow}","reminder_time":"14:00","reminder_lead_days":null,"reminder_channel":"whatsapp"}}
+
+Input: "remind me on WhatsApp every Monday at 8am to submit the report"
+Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"submit the report","reminder_date":null,"reminder_weekdays":[0],"reminder_time":"08:00","reminder_channel":"whatsapp"}}
 
 """
 
