@@ -40,10 +40,29 @@ services:
       # "environment" beats "env_file", so this always points at the db container above.
       DATABASE_URL: postgresql://expense:${POSTGRES_PASSWORD}@db:5432/expense
       DB_SSLMODE: disable    # same-machine container: no SSL (Heroku's managed database needs it, this one does not)
+      WAHA_URL: http://waha:3000   # WhatsApp gateway below; the bot must keep working (Telegram) even when it is down
     volumes:
       - ./logs:/app/logs
     mem_limit: 384m
     logging: *logging
 
+  # WhatsApp gateway (WAHA, open source, runs on this server). NO "ports:" on purpose: only the bot can reach it,
+  # through the private compose network. Its dashboard and Swagger are switched off; the API needs the key.
+  waha:
+    # Pinned on purpose: WhatsApp is an unofficial protocol, so we upgrade deliberately, not by surprise. noweb = no browser.
+    image: devlikeapro/waha:noweb-2026.10.1
+    restart: unless-stopped
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: NOWEB       # talks to WhatsApp directly, no browser: little memory
+      WAHA_API_KEY: ${WAHA_API_KEY:?set WAHA_API_KEY in .env.prod}   # the bot sends the same key in X-Api-Key
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_SWAGGER_ENABLED: "false"
+    # Deliberately NOT env_file: this is a third-party image, it must not see the bot token or the database password.
+    volumes:
+      - wahadata:/app/.sessions            # the WhatsApp login survives restarts and rebuilds
+    mem_limit: 768m                        # idle ~280 MB, a start-up peak of ~400 MB
+    logging: *logging
+
 volumes:
   pgdata:
+  wahadata:

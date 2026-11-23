@@ -25,5 +25,22 @@ services:
     depends_on:
       - db
 
+  # Local WhatsApp gateway for development. Start it with a key of your own choosing:
+  #   WAHA_API_KEY=anything docker compose -f docker-compose.test.yml up -d waha
+  # Nothing is linked to a real WhatsApp number until you scan a QR yourself.
+  waha:
+    image: devlikeapro/waha:noweb-2026.10.1
+    container_name: expense_test_waha
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: NOWEB
+      WAHA_API_KEY: ${WAHA_API_KEY:-local-test-key}
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_SWAGGER_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3010:3000"
+    volumes:
+      - expense_test_waha:/app/.sessions
+
 volumes:
   expense_test_data:
+  expense_test_waha:

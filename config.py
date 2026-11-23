@@ -13,6 +13,9 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 ADMIN_TELEGRAM_ID = int(os.getenv("ADMIN_TELEGRAM_ID"))
 DATABASE_URL = os.getenv("DATABASE_URL")
+# WhatsApp gateway (WAHA). Optional: without them WhatsApp features say "not configured" and Telegram works as before.
+WAHA_URL = os.getenv("WAHA_URL")
+WAHA_API_KEY = os.getenv("WAHA_API_KEY")
 
 # Safety guard: test mode may only use a local database, never Heroku/Supabase.
 if ENV_FILE != ".env" and urlparse(DATABASE_URL or "").hostname not in ("localhost", "127.0.0.1"):
