@@ -60,7 +60,7 @@ def build_app():
 
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)) # call if normal text
     # buttons: the reminder Save/Cancel buttons first (callback data starts with rem_), then every other button
-    app.add_handler(CallbackQueryHandler(handle_reminder_callback, pattern=r"^rem_(save|cancel):"))
+    app.add_handler(CallbackQueryHandler(handle_reminder_callback, pattern=r"^rem_(save|cancel|del|nodel):"))
     app.add_handler(CallbackQueryHandler(handle_callback)) # call if press button
 
     for uid, info in get_all_users().items():

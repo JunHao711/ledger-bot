@@ -234,19 +234,73 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         self.assertIn("3. 🔁 Mon, Tue, Wed, Thu, Fri 09:30 — parking", reply(update))
         self.assertNotIn("pay rent", reply(update))
 
-    async def test_delete_uses_the_list_numbers(self):
+    async def confirm_delete(self, number, press_index=0, handler=None):
+        """/delreminder <number>, then press a button of the confirmation. Returns (the question, the button query)."""
+        update, context = fake(OK_USER, str(number))
+        await (handler or reminders.del_reminder)(update, context)
+        question = reply(update)
+        press_update, query = press(OK_USER, preview_buttons(update)[press_index])
+        await reminders.handle_reminder_callback(press_update, MagicMock())
+        return question, query
+
+    async def test_delete_asks_first_and_deletes_only_after_the_button(self):
         for args in (("2099-12-31", "09:30", "first"), ("2099-12-30", "09:30", "second")):
             update, context = fake(OK_USER, *args)
             await reminders.remind(update, context)
             await self.save_preview(update)
         update, context = fake(OK_USER, "3")
         await reminders.del_reminder(update, context)
-        self.assertIn("Deleted", reply(update))
-        self.assertIn("second", reply(update))
+        self.assertIn("Delete this reminder", reply(update))
+        self.assertIn("second", reply(update))                                      # it shows WHICH one
+        self.assertEqual(len(mine("once")), 2)                                      # nothing deleted yet
+        press_update, query = press(OK_USER, preview_buttons(update)[0])
+        await reminders.handle_reminder_callback(press_update, MagicMock())
+        self.assertIn("Deleted", query.edit_message_text.call_args.args[0])
+        self.assertEqual(sorted(r["message"] for r in mine("once")), ["first"])
         update, context = fake(OK_USER, "9")
         await reminders.del_reminder(update, context)
         self.assertIn("No reminder with that number", reply(update))
-        self.assertEqual(sorted(r["message"] for r in mine("once")), ["first"])
+        self.assertNotIn("reply_markup", update.message.reply_text.call_args.kwargs)
+
+    async def test_cancelling_a_delete_keeps_the_reminder(self):
+        update, context = fake(OK_USER, "09:30", "mon", "gym")
+        await reminders.add_weekly(update, context)
+        await self.save_preview(update)
+        _, query = await self.confirm_delete(2, press_index=1)
+        self.assertIn("Nothing was deleted", query.edit_message_text.call_args.args[0])
+        self.assertEqual(len(mine("weekly")), 1)
+
+    async def test_the_reminder_shown_is_the_one_deleted_even_if_the_numbers_move(self):
+        for args in (("2099-12-30", "09:30", "first"), ("2099-12-31", "09:30", "second")):
+            update, context = fake(OK_USER, *args)
+            await reminders.remind(update, context)
+            await self.save_preview(update)
+        update, context = fake(OK_USER, "3")                                        # "second" is number 3
+        await reminders.del_reminder(update, context)
+        self.assertIn("second", reply(update))
+        service.delete(OK_USER, mine("once")[0]["id"])                              # meanwhile "first" goes -> numbers shift
+        press_update, query = press(OK_USER, preview_buttons(update)[0])
+        await reminders.handle_reminder_callback(press_update, MagicMock())
+        self.assertIn("Deleted", query.edit_message_text.call_args.args[0])
+        self.assertEqual(mine("once"), [])                                          # "second" went; nothing else was hit
+        self.assertEqual(len(mine("lunar")), 1)
+
+    async def test_deleting_twice_or_a_stranger_pressing_does_nothing_wrong(self):
+        update, context = fake(OK_USER, "09:30", "mon", "gym")
+        await reminders.add_weekly(update, context)
+        await self.save_preview(update)
+        update, context = fake(OK_USER, "2")
+        await reminders.del_reminder(update, context)
+        data = preview_buttons(update)[0]
+        stranger, q = press(NOT_OK_USER, data)
+        await reminders.handle_reminder_callback(stranger, MagicMock())
+        self.assertTrue(q.answer.call_args.kwargs.get("show_alert"))
+        self.assertEqual(len(mine("weekly")), 1)
+        for _ in range(2):
+            owner, q = press(OK_USER, data)
+            await reminders.handle_reminder_callback(owner, MagicMock())
+        self.assertIn("expired", q.edit_message_text.call_args.args[0])
+        self.assertEqual(mine("weekly"), [])
 
     async def test_delweekly_only_deletes_weekly_reminders(self):
         update, context = fake(OK_USER, "09:30", "mon", "gym")
@@ -256,9 +310,8 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         await reminders.del_weekly(update, context)
         self.assertIn("No weekly reminder with that number", reply(update))
         self.assertEqual(len(mine("lunar")), 1)
-        update, context = fake(OK_USER, "2")
-        await reminders.del_weekly(update, context)
-        self.assertIn("Deleted", reply(update))
+        _, query = await self.confirm_delete(2, handler=reminders.del_weekly)
+        self.assertIn("Deleted", query.edit_message_text.call_args.args[0])
         self.assertEqual(mine("weekly"), [])
 
     # ── the one-minute tick ──

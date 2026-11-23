@@ -154,16 +154,25 @@ def _weekly_pending(telegram_id, description, weekdays, time_str):
             "lead_days": [0], "first": next_fire(rule, _now())}, None
 
 
-async def _send_preview(message, pending: dict):
-    """Show the preview with Save / Cancel. Nothing is saved until the user presses Save."""
+def _remember(pending: dict) -> str:
+    """Keep a preview / confirmation until the user presses a button. Returns the token put on the buttons."""
     now = time_module.time()
     for token in [k for k, v in pending_reminders.items() if now - v["created"] > PENDING_TTL]:
         pending_reminders.pop(token, None)
     token = uuid.uuid4().hex[:8]
     pending_reminders[token] = {**pending, "created": now}
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Save", callback_data=f"rem_save:{token}"),
-                                      InlineKeyboardButton("❌ Cancel", callback_data=f"rem_cancel:{token}")]])
-    await message.reply_text(_preview_text(pending), reply_markup=keyboard)
+    return token
+
+
+def _buttons(first_label: str, first_data: str, token: str, second_data: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton(first_label, callback_data=f"{first_data}:{token}"),
+                                  InlineKeyboardButton("❌ Cancel", callback_data=f"{second_data}:{token}")]])
+
+
+async def _send_preview(message, pending: dict):
+    """Show the preview with Save / Cancel. Nothing is saved until the user presses Save."""
+    token = _remember(pending)
+    await message.reply_text(_preview_text(pending), reply_markup=_buttons("✅ Save", "rem_save", token, "rem_cancel"))
 
 
 async def propose_once(message, telegram_id, description, date_str, time_str=None, lead_days=None):
@@ -198,6 +207,14 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
         return
     await query.answer()
     pending_reminders.pop(token, None)
+    if pending["kind"] == "delete":                     # the Delete / Cancel buttons of a delete confirmation
+        if action == "rem_nodel":
+            await query.edit_message_text("❌ Cancelled. Nothing was deleted.\n已取消，没有删除。")
+        elif service.delete(pending["telegram_id"], pending["rule_id"]) is None:   # by id, not by the list number
+            await query.edit_message_text("⚠️ That reminder no longer exists.\n这个提醒已经不存在了。")
+        else:
+            await query.edit_message_text(f"✅ Deleted / 已删除:\n{pending['summary']}")
+        return
     if action == "rem_cancel":
         await query.edit_message_text("❌ Cancelled. Nothing was saved.\n已取消，没有保存。")
         return
@@ -281,33 +298,36 @@ async def list_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("\n".join(["📋 Your Weekly Reminders / 你的每周提醒:\n"] + _list_lines(items)))
 
 
+async def _confirm_delete(message, telegram_id: int, number: int, kind: str = None):
+    """Show WHICH reminder would be deleted and wait for Delete / Cancel. The reminder is remembered by its id, so
+    even if the list numbers change before the button is pressed, the one on the screen is the one that goes."""
+    match = [r for i, r in _numbered(telegram_id) if i == number and (kind is None or r["kind"] == kind)]
+    if not match:
+        await message.reply_text("⚠️ No reminder with that number.\n找不到该编号的提醒。" if kind is None
+                                 else "⚠️ No weekly reminder with that number.\n找不到该编号的每周提醒。")
+        return
+    rule = match[0]
+    summary = f"{_describe(rule)} — {rule['message']}"
+    token = _remember({"kind": "delete", "telegram_id": telegram_id, "rule_id": str(rule["id"]), "summary": summary})
+    await message.reply_text(f"🗑️ Delete this reminder? / 要删除这个提醒吗？\n\n{summary}",
+                             reply_markup=_buttons("🗑️ Delete", "rem_del", token, "rem_nodel"))
+
+
 @approved_only
 async def del_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    telegram_id = update.effective_user.id
-    if not context.args:
+    if not context.args or not context.args[0].isdigit():
         await update.message.reply_text("Usage: /delreminder <number>\nSee numbers with /listreminders")
         return
-    removed = service.delete(telegram_id, context.args[0])
-    if removed is None:
-        await update.message.reply_text("⚠️ No reminder with that number.\n找不到该编号的提醒。")
-        return
-    await update.message.reply_text(f"✅ Deleted / 已删除:\n{_describe(removed)} — {removed['message']}")
+    await _confirm_delete(update.message, update.effective_user.id, int(context.args[0]))
 
 
 @approved_only
 async def del_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Same numbers as /listreminders; refuses to delete anything that is not a weekly reminder."""
-    telegram_id = update.effective_user.id
     if not context.args or not context.args[0].isdigit():
         await update.message.reply_text("Usage: /delweekly <number>\nSee numbers with /listweekly")
         return
-    number = int(context.args[0])
-    match = [r for i, r in _numbered(telegram_id) if i == number]
-    if not match or match[0]["kind"] != "weekly":
-        await update.message.reply_text("⚠️ No weekly reminder with that number.\n找不到该编号的每周提醒。")
-        return
-    removed = service.delete(telegram_id, number)
-    await update.message.reply_text(f"✅ Deleted / 已删除:\n{_describe(removed)} — {removed['message']}")
+    await _confirm_delete(update.message, update.effective_user.id, int(context.args[0]), "weekly")
 
 
 # ── the one-minute tick ──────────────────────────────────────────────────────
