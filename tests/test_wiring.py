@@ -14,7 +14,7 @@ TEST_USER = -3
 EXPECTED_COMMANDS = [
     "start", "users", "approve", "reject", "guide", "status", "addrecurring", "listrecurring",
     "delrecurring", "setrecurringtime", "model", "undo", "remind", "listreminders", "reminders", "delreminder",
-    "addweekly", "listweekly", "delweekly",
+    "addweekly", "listweekly", "delweekly", "linkwhatsapp",
 ]
 
 

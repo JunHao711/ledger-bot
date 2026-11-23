@@ -9,6 +9,7 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, Cal
 from bot.admin import start, list_users, approve, reject, handle_reject_callback, model_command, status
 from bot.expenses import handle_message, handle_callback, undo
 from bot.guide import guide
+from bot.whatsapp import link_whatsapp
 from bot.recurring import (
     add_recurring, list_recurring, del_recurring, set_recurring_time, schedule_recurring_job
 )
@@ -41,6 +42,7 @@ COMMANDS = [
     ("addweekly", add_weekly),
     ("listweekly", list_weekly),
     ("delweekly", del_weekly),
+    ("linkwhatsapp", link_whatsapp),
 ]
 
 

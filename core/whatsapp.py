@@ -1,0 +1,93 @@
+"""Talking to WAHA, the WhatsApp gateway that runs next to the bot (docker-compose.prod.yml, service `waha`).
+
+Everything here is a plain blocking function: call it with asyncio.to_thread from the bot. One WhatsApp number is
+linked to one WAHA session called "default".
+
+Session states WAHA reports: NOT_CREATED (ours: no such session yet), STOPPED, STARTING, SCAN_QR_CODE (waiting for
+someone to scan), WORKING (linked and ready), FAILED.
+"""
+import json
+import urllib.error
+import urllib.request
+
+import config
+
+SESSION = "default"
+TIMEOUT = 10        # seconds; WAHA is on the same machine, so anything slower means something is wrong
+
+
+class WhatsAppError(Exception):
+    """WAHA could not be reached or refused the request."""
+
+
+class NotConfigured(WhatsAppError):
+    """WAHA_URL / WAHA_API_KEY are not set."""
+
+
+def configured() -> bool:
+    return bool(config.WAHA_URL and config.WAHA_API_KEY)
+
+
+def _call(method: str, path: str, body: dict = None, accept: str = "application/json"):
+    """-> (http status, raw bytes). An HTTP error status is returned, not raised; only 'cannot talk to WAHA' raises."""
+    if not configured():
+        raise NotConfigured("WhatsApp gateway is not configured")
+    headers = {"X-Api-Key": config.WAHA_API_KEY, "Accept": accept}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(config.WAHA_URL.rstrip("/") + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except (urllib.error.URLError, OSError) as e:             # refused, DNS, timeout ...
+        raise WhatsAppError(f"cannot reach the WhatsApp gateway: {e}") from e
+
+
+def _json(raw: bytes) -> dict:
+    try:
+        return json.loads(raw or b"{}")
+    except ValueError:
+        return {}
+
+
+def status() -> dict:
+    """{"state": ..., "number": "60123456789" or None, "name": WhatsApp profile name or None}"""
+    code, raw = _call("GET", f"/api/sessions/{SESSION}")
+    if code == 404:
+        return {"state": "NOT_CREATED", "number": None, "name": None}
+    if code == 401:
+        raise WhatsAppError("the WhatsApp gateway rejected our API key")
+    if code != 200:
+        raise WhatsAppError(f"unexpected answer from the gateway (HTTP {code})")
+    data = _json(raw)
+    me = data.get("me") or {}
+    number = (me.get("id") or "").split("@")[0] or None
+    return {"state": data.get("status", "UNKNOWN"), "number": number, "name": me.get("pushName")}
+
+
+def ensure_started() -> dict:
+    """Make sure the session exists and is running (so it shows a QR code, or is already linked). Returns status()."""
+    current = status()
+    if current["state"] == "NOT_CREATED":
+        code, _ = _call("POST", "/api/sessions", {"name": SESSION, "start": True})
+    elif current["state"] == "STOPPED":
+        code, _ = _call("POST", f"/api/sessions/{SESSION}/start")
+    elif current["state"] == "FAILED":          # e.g. a QR code nobody scanned in time. /start does nothing for it
+        code, _ = _call("POST", f"/api/sessions/{SESSION}/restart")   # (checked against the real WAHA); /restart works
+    else:
+        return current
+    if code not in (200, 201):
+        raise WhatsAppError(f"could not start the WhatsApp session (HTTP {code})")
+    return status()
+
+
+def qr_png() -> bytes:
+    """The current QR code as a PNG. It changes every few seconds, and only exists while the state is SCAN_QR_CODE."""
+    code, raw = _call("GET", f"/api/{SESSION}/auth/qr", accept="image/png")
+    if code != 200 or not raw.startswith(b"\x89PNG"):
+        raise WhatsAppError(f"no QR code available right now (HTTP {code})")
+    return raw
