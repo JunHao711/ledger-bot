@@ -21,11 +21,12 @@ core/                  数据和逻辑，完全不知道 Telegram 的存在
   database.py          连接 Postgres、建表
   users.py             用户与审批
   recurring.py         订阅项目（数据）
-  reminders/           once.py 一次性 · weekly.py 每周 · lunar.py 农历初一十五
+  reminders/           新提醒引擎：schedule.py（算时间）· service.py（增删查，Telegram 和将来的网站共用）· engine.py（每分钟检查、发送、重试）
   expense_store.py     账目的"窗口"：bot 只通过它读写账目（现在后面接 Google Sheets，以后换 Postgres）
   sheets.py            Google Sheets 读写
   llm.py               OpenRouter（把一句话解析成账目）
 
+migrations/            数据库升级文件（001_baseline、002 新提醒表、003 搬旧数据），bot 启动时自动执行
 tests/                 自动测试（见下）
 docker-compose.test.yml  本机测试用的 Postgres（5433 端口）+ Adminer 网页（8081 端口）
 

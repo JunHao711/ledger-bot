@@ -4,11 +4,9 @@ No database, no Telegram, no Google. If a refactor changes any answer here, it c
 Run all tests from the project root:  python -m unittest discover -s tests -t . -v
 """
 import unittest
-from datetime import date
 
 # --- imports (the only lines that change when files move) ---
 from bot.reminders import parse_weekdays
-from core.reminders.lunar import lunar_messages
 from core.llm import _fix_remarks_amounts
 from core.database import sslmode_for
 from core.sheets import safe_float, calculate_status as sheet_status
@@ -39,19 +37,6 @@ class ParseWeekdays(unittest.TestCase):
     def test_garbage(self):
         self.assertEqual(parse_weekdays("garbage"), [])
         self.assertEqual(parse_weekdays(""), [])
-
-
-class Lunar(unittest.TestCase):
-    def test_chu_yi(self):  # 2026-02-17 is lunar day 1
-        self.assertIn("3 days", lunar_messages(date(2026, 2, 14))[0])
-        self.assertIn("明天是农历初一", lunar_messages(date(2026, 2, 16))[0])
-
-    def test_shi_wu(self):  # 2026-03-03 is lunar day 15
-        self.assertIn("十五", lunar_messages(date(2026, 2, 28))[0])
-        self.assertIn("明天是农历十五", lunar_messages(date(2026, 3, 2))[0])
-
-    def test_ordinary_day(self):
-        self.assertEqual(lunar_messages(date(2026, 2, 10)), [])
 
 
 class FixRemarks(unittest.TestCase):

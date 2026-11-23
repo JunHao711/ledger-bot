@@ -4,8 +4,6 @@ Where things live:
   bot/   everything that talks to Telegram (commands, buttons, scheduled jobs)
   core/  data and logic that knows nothing about Telegram (database, users, reminders, Google Sheets, LLM)
 """
-from datetime import time as dtime
-
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, CallbackQueryHandler, filters
 
 from bot.admin import start, list_users, approve, reject, set_sheet, model_command, status
@@ -16,11 +14,11 @@ from bot.recurring import (
 )
 from bot.reminders import (
     remind, show_reminders, del_reminder, add_weekly, list_weekly, del_weekly,
-    run_daily_reminders, schedule_weekly_reminder_job
+    handle_reminder_callback, reminder_tick
 )
+from bot.common import on_error
 from config import TELEGRAM_BOT_TOKEN
 from core.database import init_db
-from core.reminders.weekly import load_all as load_all_weekly_reminders
 from core.users import get_all_users
 
 COMMANDS = [
@@ -49,27 +47,29 @@ COMMANDS = [
 
 def build_app():
     """Create the Telegram app, register every handler and schedule every job. Needs the database tables to exist."""
-    app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
+    # generous timeouts: on a slow connection the default 5 seconds gives up too early and the user gets no reply
+    app = (ApplicationBuilder().token(TELEGRAM_BOT_TOKEN)
+           .connect_timeout(20).read_timeout(20).write_timeout(20).pool_timeout(20)
+           .get_updates_connect_timeout(20).get_updates_pool_timeout(20)
+           .build())
+    app.add_error_handler(on_error)
 
     # call if contain defined commands
     for name, handler in COMMANDS:
         app.add_handler(CommandHandler(name, handler)) 
 
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)) # call if normal text
+    # buttons: the reminder Save/Cancel buttons first (callback data starts with rem_), then every other button
+    app.add_handler(CallbackQueryHandler(handle_reminder_callback, pattern=r"^rem_(save|cancel):"))
     app.add_handler(CallbackQueryHandler(handle_callback)) # call if press button
 
     for uid, info in get_all_users().items():
         if info.get("approved"):
             schedule_recurring_job(app.job_queue, int(uid))
 
-    for uid, items in load_all_weekly_reminders().items():
-        for reminder in items:
-            schedule_weekly_reminder_job(app.job_queue, int(uid), reminder)
-
-    # Lunar + custom reminders: one global job at 01:00 UTC = 9am MYT.
-    # ponytail: global rather than folded into the per-user recurring job — that one
-    # is only scheduled for users with a linked sheet, and reminders don't need one.
-    app.job_queue.run_daily(run_daily_reminders, time=dtime(hour=1), name="daily_reminders")
+    # ALL reminders (one-off, weekly, lunar): one job that checks the database every minute and sends what is due.
+    # Nothing is kept in memory, so a restart loses nothing (see core/reminders/engine.py).
+    app.job_queue.run_repeating(reminder_tick, interval=60, first=5, name="reminder_tick")
     return app
 
 
@@ -77,7 +77,7 @@ def main():
     init_db()
     app = build_app()
     print("🤖 Bot is running...")
-    app.run_polling()
+    app.run_polling(bootstrap_retries=-1)   # if Telegram is unreachable at start, keep trying instead of exiting
 
 
 if __name__ == "__main__":

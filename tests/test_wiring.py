@@ -8,7 +8,6 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
 import main
 from core import users
 from core.database import db_cursor, init_db
-from core.reminders.weekly import add_weekly_reminder
 
 TEST_USER = -3
 
@@ -30,7 +29,6 @@ class Wiring(unittest.TestCase):
         wipe()
         users.add_pending_user(TEST_USER, "tester", "Test User")
         users.approve_user(TEST_USER, "sheet-x")
-        self.weekly_id = add_weekly_reminder(TEST_USER, "parking", [0, 1, 2, 3, 4], 1, 30)
         self.app = main.build_app()
 
     def tearDown(self):
@@ -41,13 +39,21 @@ class Wiring(unittest.TestCase):
         commands = [sorted(h.commands)[0] for h in handlers if isinstance(h, CommandHandler)]
         self.assertEqual(commands, EXPECTED_COMMANDS)
         self.assertEqual(sum(isinstance(h, MessageHandler) for h in handlers), 1)
-        self.assertEqual(sum(isinstance(h, CallbackQueryHandler) for h in handlers), 1)
+        buttons = [h for h in handlers if isinstance(h, CallbackQueryHandler)]
+        self.assertEqual(len(buttons), 2)
+        self.assertTrue(buttons[0].pattern.match("rem_save:ab12"))             # the reminder buttons come first...
+        self.assertFalse(buttons[0].pattern.match("save_confirm"))              # ...and leave every other button alone
+        self.assertIsNone(buttons[1].pattern)                                   # then the general button handler
+
+    def test_errors_in_handlers_are_handled_in_one_place(self):
+        self.assertEqual(len(self.app.error_handlers), 1)
 
     def test_scheduled_jobs(self):
         jq = self.app.job_queue
-        self.assertEqual(len(jq.get_jobs_by_name("daily_reminders")), 1)
-        self.assertEqual(len(jq.get_jobs_by_name(f"recurring_{TEST_USER}")), 1)
-        self.assertEqual(len(jq.get_jobs_by_name(f"weekly_{TEST_USER}_{self.weekly_id}")), 1)
+        [tick] = jq.get_jobs_by_name("reminder_tick")                          # ONE job serves every reminder
+        self.assertEqual(tick.job.trigger.interval.total_seconds(), 60)
+        self.assertEqual(len(jq.get_jobs_by_name("daily_reminders")), 0)       # the old daily job is gone
+        self.assertEqual(len(jq.get_jobs_by_name(f"recurring_{TEST_USER}")), 1)  # monthly subscriptions are unchanged
 
 
 if __name__ == "__main__":

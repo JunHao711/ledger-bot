@@ -52,7 +52,8 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   "reminder_description": "string" or null,
   "reminder_date": "YYYY-MM-DD" or null,
   "reminder_weekdays": array of ints (0=Mon..6=Sun) or null,
-  "reminder_time": "HH:MM" (24h, MYT) or null
+  "reminder_time": "HH:MM" (24h, MYT) or null,
+  "reminder_lead_days": array of ints or null
 }}
 
 ── INTENT RULES ─────────────────────────────────────────
@@ -63,11 +64,17 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
 - "monthly_query" = asking about monthly total, summary, analysis, insight
 - "chat"          = greeting, thanks, casual conversation, anything not expense related
 - "reminder"      = user asks to be REMINDED of something on a ONE-OFF future date
-                    ("remind me June 30 pay water bill", "提醒我7月1号交房租")
+                    ("remind me June 30 pay water bill", "提醒我7月1号交房租",
+                    "明天下午2点提醒我打电话给妈妈")
                     Only use when the user explicitly asks for a reminder.
                     Set reminder_description (the thing to do, no "remind me" prefix)
                     and reminder_date (resolved to YYYY-MM-DD, relative to {today}).
-                    For every OTHER intent, reminder_description and reminder_date are null.
+                    Set reminder_time (HH:MM, 24h, MYT) ONLY if the user gave a time of day
+                    ("2pm" / "下午2点" = "14:00", "9点半" = "09:30"); otherwise null.
+                    Set reminder_lead_days ONLY if the user asked to be reminded in advance
+                    ("3 days and 1 day before" / "提前3天和1天" = [3,1]; add 0 if they also want the day itself);
+                    otherwise null.
+                    For every OTHER intent, reminder_description, reminder_date, reminder_lead_days are null.
 - "recurring_reminder" = user wants a REPEATING reminder on specific weekdays at a
                     fixed time, not a single date
                     ("星期一到五早上9点半提醒我交Parking fee", "every weekday at 9am remind me to stretch",
@@ -76,7 +83,8 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
                     (array of weekday ints this applies to — "weekdays"/"工作日"/"星期一到五" = [0,1,2,3,4],
                     "every day"/"每天" = [0,1,2,3,4,5,6], or the specific days named),
                     and reminder_time (HH:MM 24h MYT).
-                    For every OTHER intent, reminder_weekdays and reminder_time are null.
+                    For every intent other than "reminder" and "recurring_reminder", reminder_weekdays and
+                    reminder_time are null.
 
 ── DATE RULES ───────────────────────────────────────────
 - today = {today}
@@ -188,10 +196,16 @@ Input: "lunch 15.6, dinner 19.75"
 Output: {{"intent":"log","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":15.6,"dinner":19.75,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":null,"reminder_date":null}}
 
 Input: "remind me June 30 pay water bill"
-Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"pay water bill","reminder_date":"{year}-06-30"}}
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"pay water bill","reminder_date":"{year}-06-30","reminder_time":null,"reminder_lead_days":null}}
 
 Input: "提醒我7月1号交房租"
-Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交房租","reminder_date":"{year}-07-01"}}
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交房租","reminder_date":"{year}-07-01","reminder_time":null,"reminder_lead_days":null}}
+
+Input: "明天下午2点提醒我打电话给妈妈"
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"打电话给妈妈","reminder_date":"{tomorrow}","reminder_time":"14:00","reminder_lead_days":null}}
+
+Input: "提前3天和1天提醒我7月1号交房租"
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交房租","reminder_date":"{year}-07-01","reminder_time":null,"reminder_lead_days":[3,1]}}
 
 Input: "星期一到五早上9点半提醒我交Parking fee"
 Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交Parking fee","reminder_date":null,"reminder_weekdays":[0,1,2,3,4],"reminder_time":"09:30"}}

@@ -3,6 +3,8 @@ import functools
 import logging
 import os
 
+from telegram.error import NetworkError
+
 from config import ADMIN_TELEGRAM_ID
 from core import llm
 from core.users import is_approved
@@ -15,6 +17,10 @@ sessions = {}
 # { telegram_id: { "sheet_id", "target_date", "snapshot" } } — snapshot is the row
 # data as it was *before* the last successful save, so /undo can restore it.
 last_actions = {}
+
+# ── Reminder previews waiting for Save / Cancel ────────────────────────────────
+# { token: { ...the reminder..., "telegram_id", "created" } } — in memory, like `sessions`.
+pending_reminders = {}
 
 # ── Logging setup ─────────────────────────────────────────────────────────────
 os.makedirs("logs", exist_ok=True)
@@ -44,6 +50,16 @@ def track_token_usage(usage: dict | None):
     daily_tokens["prompt"] += usage["prompt"]
     daily_tokens["completion"] += usage["completion"]
     daily_tokens["total"] += usage["total"]
+
+
+async def on_error(update, context):
+    """Registered once in main.py. A network problem (e.g. Telegram timed out) becomes one short line instead of a
+    page of traceback; anything else is logged in full."""
+    logger = logging.getLogger("bot")
+    if isinstance(context.error, NetworkError):   # TimedOut is a NetworkError
+        logger.error(f"Telegram network problem: {context.error}")
+    else:
+        logger.error("Unhandled error in a handler", exc_info=context.error)
 
 
 # ── Access checks ─────────────────────────────────────────────────────────────

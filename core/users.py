@@ -1,4 +1,5 @@
 from core.database import db_cursor
+from core.reminders.service import ensure_default_lunar
 
 
 def load_users() -> dict:
@@ -37,6 +38,9 @@ def approve_user(telegram_id: int, sheet_id: str):
             "UPDATE users SET approved = TRUE, sheet_id = %s WHERE telegram_id = %s",
             (sheet_id, telegram_id)
         )
+        found = cur.rowcount > 0
+    if found:
+        ensure_default_lunar(telegram_id)  # the lunar-date reminder every approved user has (3 and 1 day before)
 
 
 def reject_user(telegram_id: int):

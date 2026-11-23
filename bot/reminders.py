@@ -1,80 +1,284 @@
-"""Reminders: one-off (/remind), weekly (/addweekly), and the daily job that also sends the lunar-date reminders."""
+"""Reminders in Telegram: /remind, /addweekly, /listreminders, /delreminder (+ /listweekly, /delweekly), the
+Save / Cancel confirmation, and the one-minute tick that sends what is due.
+
+This file only talks to the user. The rules (what is valid, when a reminder fires, retrying) live in core/reminders,
+which the website will use too.
+"""
 import logging
 import re
-from datetime import date as ddate, time as dtime, timedelta
+import time as time_module
+import uuid
+from datetime import date, datetime, time, timezone
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
-from bot.common import approved_only
-from core.llm import myt_now
-from core.reminders.lunar import check_lunar_reminders
-from core.reminders.once import add_reminder, list_reminders, delete_reminder, check_and_fire_reminders
-from core.reminders.weekly import add_weekly_reminder, list_weekly_reminders, delete_weekly_reminder
-from core.users import get_all_users
+from bot.common import approved_only, pending_reminders
+from config import ADMIN_TELEGRAM_ID
+from core.reminders import engine, service
+from core.reminders.schedule import MYT, lunar_name, next_fire
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TIME = time(9, 0)   # used when a reminder is created without a time
+TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+TIME_GLUED_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d\S")   # "14:01测试" = no space after the time
+PENDING_TTL = 3600          # a preview stays valid for one hour
 
-def _pretty(d: ddate) -> str:
-    return f"{d.strftime('%B')} {d.day}"
+WEEKDAY_NAMES_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+WEEKDAY_NAMES_ZH = ["一", "二", "三", "四", "五", "六", "日"]
+WEEKDAY_FULL_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+WEEKDAY_FULL_ZH = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
+ONCE_USAGE = ("Usage: /remind <YYYY-MM-DD> [HH:MM] <description>\n"
+              "Example: /remind 2026-12-01 09:30 pay rent\n"
+              "(without a time it is 09:00)\n"
+              "用法：/remind <日期> [时间] <内容>，没写时间就是 09:00")
+WEEKLY_USAGE = ("Usage: /addweekly <HH:MM> <days> <description>\n"
+                "Example: /addweekly 09:30 mon-fri parking fee\n"
+                "Days: mon/tue/.../sun, mon-fri, mon,wed,fri, weekdays, weekends, daily, "
+                "周一, 一二三四五, 工作日, 每天")
+BAD_DATE = "⚠️ Invalid date. Use YYYY-MM-DD.\n日期格式错误，请用 YYYY-MM-DD。"
+BAD_TIME = "⚠️ Invalid time. Use HH:MM, e.g. 09:30\n时间格式错误，请用 HH:MM，例如 09:30"
+BAD_LEADS = "⚠️ Invalid advance days. Use whole numbers like 3 and 1.\n提前天数格式错误，请用整数，例如 3 和 1。"
+NEEDS_SPACE = ("⚠️ Put a space between the time and the text.\nExample: /remind 2026-12-01 09:30 pay rent\n"
+               "时间和内容之间要有空格。例：/remind 2026-12-01 09:30 交房租")
+TIME_PASSED = "⚠️ That time has already passed, so the reminder would never fire.\n该时间已经过了，提醒不会响。"
 
 
-def set_reminder(telegram_id: int, description, date_str) -> str:
-    """Shared by the LLM 'reminder' intent and /remind. Returns the reply text."""
-    if not description or not date_str:
-        return "⚠️ Please tell me *what* and *when*.\n请告诉我提醒内容和日期。\n例 / e.g. `/remind 2026-06-30 pay water bill`"
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_time(text) -> time | None:
+    m = TIME_RE.match(str(text or "").strip())
+    return time(int(m.group(1)), int(m.group(2))) if m else None
+
+
+# ── how things are shown ─────────────────────────────────────────────────────
+
+def _first_text(fire) -> str:
+    return fire.at.astimezone(MYT).strftime("%Y-%m-%d %H:%M (%a)")
+
+
+def _lead_label(leads) -> str:
+    if list(leads) == [0]:
+        return "only at that time / 只在那个时间提醒一次"
+    days = sorted(leads, reverse=True)
+    en = ", ".join("the same day" if d == 0 else f"{d} day{'s' if d != 1 else ''} before" for d in days)
+    zh = "、".join("当天" if d == 0 else f"提前{d}天" for d in days)
+    return f"{en} / {zh}"
+
+
+def _days_en(weekdays) -> str:
+    return ", ".join(WEEKDAY_FULL_EN[d] for d in weekdays)
+
+
+def _days_zh(weekdays) -> str:
+    return "、".join(WEEKDAY_FULL_ZH[d] for d in weekdays)
+
+
+def _describe(rule: dict) -> str:
+    """One short line for the reminder list."""
+    hhmm = rule["time_of_day"].strftime("%H:%M")
+    leads = list(rule["lead_days"])
+    extra = "" if leads == [0] else f" ({_lead_label(leads)})"
+    if rule["kind"] == "once":
+        return f"📅 {rule['once_date'].isoformat()} {hhmm}{extra}"
+    if rule["kind"] == "weekly":
+        return f"🔁 {', '.join(WEEKDAY_NAMES_EN[d] for d in rule['weekdays'])} {hhmm}"
+    return f"🌕 农历{'、'.join(lunar_name(n) for n in rule['lunar_days'])} {hhmm}{extra}"
+
+
+def _preview_text(p: dict, question: bool = True) -> str:
+    lines = ["📝 Reminder preview / 提醒预览" if question else "✅ Reminder saved / 提醒已保存", "", f"📌 {p['message']}"]
+    hhmm = p["time_of_day"].strftime("%H:%M")
+    if p["kind"] == "once":
+        lines += [f"📅 {p['once_date'].isoformat()} {hhmm} ({p['once_date'].strftime('%A')})",
+                  f"🔔 {_lead_label(p['lead_days'])}"]
+    else:
+        lines += [f"🔁 Every {_days_en(p['weekdays'])} at {hhmm} MYT",
+                  f"   每星期{_days_zh(p['weekdays'])} {hhmm}（大马时间）"]
+    lines.append(f"⏭ First reminder / 第一次提醒: {_first_text(p['first'])}")
+    if question:
+        lines += ["", "Save this reminder? / 要保存这个提醒吗？"]
+    return "\n".join(lines)
+
+
+# ── building a preview (validation, nothing is saved yet) ───────────────────
+
+def _once_pending(telegram_id, description, date_str, time_str, lead_days):
+    """Returns (pending, None) or (None, error_text)."""
+    if not description or not str(description).strip() or not date_str:
+        return None, ONCE_USAGE
     try:
-        target = ddate.fromisoformat(date_str)
+        day = date.fromisoformat(str(date_str))
     except ValueError:
-        return "⚠️ Invalid date. Use YYYY-MM-DD.\n日期格式错误，请用 YYYY-MM-DD。"
-    today = myt_now().date()
-    if target <= today:
-        return "⚠️ That date is not in the future.\n该日期不是未来日期。"
+        return None, BAD_DATE
+    t = DEFAULT_TIME if not time_str else _parse_time(time_str)
+    if t is None:
+        return None, BAD_TIME
+    try:
+        leads = sorted({int(d) for d in (lead_days or [0])})
+        if leads[0] < 0:
+            raise ValueError
+    except (ValueError, TypeError):
+        return None, BAD_LEADS
+    rule = {"kind": "once", "once_date": day, "time_of_day": t, "lead_days": leads}
+    first = next_fire(rule, _now())
+    if first is None:
+        return None, TIME_PASSED
+    return {"kind": "once", "telegram_id": telegram_id, "message": str(description).strip(), "once_date": day,
+            "time_of_day": t, "lead_days": leads, "first": first}, None
 
-    add_reminder(telegram_id, description, date_str)
-    heads = [_pretty(target - timedelta(days=n)) for n in (3, 1) if target - timedelta(days=n) > today]
-    when = " and ".join(heads) if heads else "as soon as it is due"
-    return (
-        f"✅ Reminder set: *{description}* on {_pretty(target)}\n"
-        f"I'll remind you on {when}.\n\n"
-        f"✅ 提醒已设置：*{description}*（{target.month}月{target.day}日）\n"
-        f"我会提前提醒你。"
-    )
 
+def _weekly_pending(telegram_id, description, weekdays, time_str):
+    if not description or not str(description).strip() or not weekdays or not time_str:
+        return None, ("⚠️ Please tell me what, which days, and what time.\n"
+                      "请告诉我提醒内容、星期几和时间。\n"
+                      "例 / e.g. 星期一到五早上9点半提醒我交Parking fee")
+    t = _parse_time(time_str)
+    try:
+        days = sorted({int(d) for d in weekdays})
+        if t is None or not days or days[0] < 0 or days[-1] > 6:
+            raise ValueError
+    except (ValueError, TypeError):
+        return None, "⚠️ Invalid time or weekdays.\n时间或星期几格式错误。"
+    message = str(description).strip()
+    if any(r["kind"] == "weekly" and r["message"].strip().lower() == message.lower()
+           for r in service.list_for(telegram_id)):
+        return None, (f"⚠️ A weekly reminder for '{message}' already exists. Delete it first with /delreminder.\n"
+                      f"已经存在同名的每周提醒 '{message}'，请先用 /delreminder 删除。")
+    rule = {"kind": "weekly", "weekdays": days, "time_of_day": t, "lead_days": [0]}
+    return {"kind": "weekly", "telegram_id": telegram_id, "message": message, "weekdays": days, "time_of_day": t,
+            "lead_days": [0], "first": next_fire(rule, _now())}, None
+
+
+async def _send_preview(message, pending: dict):
+    """Show the preview with Save / Cancel. Nothing is saved until the user presses Save."""
+    now = time_module.time()
+    for token in [k for k, v in pending_reminders.items() if now - v["created"] > PENDING_TTL]:
+        pending_reminders.pop(token, None)
+    token = uuid.uuid4().hex[:8]
+    pending_reminders[token] = {**pending, "created": now}
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Save", callback_data=f"rem_save:{token}"),
+                                      InlineKeyboardButton("❌ Cancel", callback_data=f"rem_cancel:{token}")]])
+    await message.reply_text(_preview_text(pending), reply_markup=keyboard)
+
+
+async def propose_once(message, telegram_id, description, date_str, time_str=None, lead_days=None):
+    """Used by the natural-language path ("提醒我7月1号交房租") and by /remind."""
+    pending, error = _once_pending(telegram_id, description, date_str, time_str, lead_days)
+    if error:
+        await message.reply_text(error)
+    else:
+        await _send_preview(message, pending)
+
+
+async def propose_weekly(message, telegram_id, description, weekdays, time_str):
+    """Used by the natural-language path ("星期一到五早上9点半提醒我交Parking fee") and by /addweekly."""
+    pending, error = _weekly_pending(telegram_id, description, weekdays, time_str)
+    if error:
+        await message.reply_text(error)
+    else:
+        await _send_preview(message, pending)
+
+
+async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """The Save / Cancel buttons of a reminder preview."""
+    query = update.callback_query
+    action, _, token = query.data.partition(":")
+    pending = pending_reminders.get(token)
+    if pending is None:
+        await query.answer()
+        await query.edit_message_text("⚠️ This preview has expired. Please send it again.\n预览已过期，请重新发送。")
+        return
+    if pending["telegram_id"] != query.from_user.id:
+        await query.answer("This is not your reminder.", show_alert=True)
+        return
+    await query.answer()
+    pending_reminders.pop(token, None)
+    if action == "rem_cancel":
+        await query.edit_message_text("❌ Cancelled. Nothing was saved.\n已取消，没有保存。")
+        return
+    try:
+        if pending["kind"] == "once":
+            service.add_once(pending["telegram_id"], pending["message"], pending["once_date"],
+                             pending["time_of_day"], pending["lead_days"])
+        else:
+            service.add_weekly(pending["telegram_id"], pending["message"], pending["weekdays"],
+                               pending["time_of_day"])
+    except ValueError as e:  # e.g. the time passed while the preview was open
+        await query.edit_message_text(f"⚠️ Could not save: {e}\n无法保存。")
+        return
+    await query.edit_message_text(_preview_text(pending, question=False))
+
+
+# ── commands ─────────────────────────────────────────────────────────────────
 
 @approved_only
 async def remind(update: Update, context: ContextTypes.DEFAULT_TYPE):
     telegram_id = update.effective_user.id
-    if len(context.args) < 2:
-        await update.message.reply_text("Usage: /remind <YYYY-MM-DD> <description>\nExample: /remind 2026-06-30 pay water bill")
+    args = context.args
+    if len(args) < 2:
+        await update.message.reply_text(ONCE_USAGE)
         return
-    await update.message.reply_text(
-        set_reminder(telegram_id, " ".join(context.args[1:]), context.args[0]),
-        parse_mode="Markdown"
-    )
+    if TIME_GLUED_RE.match(args[1]):               # "14:01测试一次性": tell the user what is wrong
+        await update.message.reply_text(NEEDS_SPACE)
+        return
+    time_str, words = None, args[1:]
+    if TIME_RE.match(args[1]):                    # /remind 2026-12-01 09:30 pay rent
+        time_str, words = args[1], args[2:]
+    await propose_once(update.message, telegram_id, " ".join(words), args[0], time_str)
+
+
+@approved_only
+async def add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    telegram_id = update.effective_user.id
+    if len(context.args) < 3:
+        await update.message.reply_text(WEEKLY_USAGE)
+        return
+    time_str, days_str = context.args[0], context.args[1]
+    if _parse_time(time_str) is None:
+        await update.message.reply_text(BAD_TIME)
+        return
+    weekdays = parse_weekdays(days_str)
+    if not weekdays:
+        await update.message.reply_text(f"⚠️ Couldn't understand days: '{days_str}'\n无法识别星期：'{days_str}'\n\n{WEEKLY_USAGE}")
+        return
+    await propose_weekly(update.message, telegram_id, " ".join(context.args[2:]), weekdays, time_str)
+
+
+def _numbered(telegram_id: int, kind: str = None) -> list:
+    """(number, rule) for the user's reminders. The number is the same in every list and for every delete command."""
+    return [(i, r) for i, r in enumerate(service.list_for(telegram_id), 1) if kind is None or r["kind"] == kind]
+
+
+def _list_lines(items) -> list:
+    lines = []
+    for i, r in items:
+        lines.append(f"{i}. {_describe(r)} — {r['message']}")
+        if r["next_fire_at"]:
+            lines.append(f"   ⏭ {r['next_fire_at'].astimezone(MYT).strftime('%Y-%m-%d %H:%M')}")
+    return lines
 
 
 @approved_only
 async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    telegram_id = update.effective_user.id
-    today = myt_now().date()
-    # ponytail: filter expired here rather than purging — purging also flips the
-    # notified flags, which would silently swallow reminders due today.
-    items = [r for r in list_reminders(telegram_id) if ddate.fromisoformat(r["date"]) >= today]
+    items = _numbered(update.effective_user.id)
     if not items:
         await update.message.reply_text("No reminders set. Use /remind to add one.\n还没有设置提醒。用 /remind 添加。")
         return
-    lines = ["📋 Your Reminders / 你的提醒:\n"]
-    for i, r in enumerate(items, 1):
-        target = ddate.fromisoformat(r["date"])
-        days = (target - today).days
-        left = "today" if days == 0 else ("tomorrow" if days == 1 else f"in {days} days")
-        lines.append(f"{i}. {r['description']} — {_pretty(target)} ({left})")
-        heads = [_pretty(target - timedelta(days=n)) for n in (3, 1) if target - timedelta(days=n) > today]
-        if heads:
-            lines.append(f"   ⏰ Reminders: {', '.join(heads)}")
-    await update.message.reply_text("\n".join(lines))
+    await update.message.reply_text("\n".join(["📋 Your Reminders / 你的提醒:\n"] + _list_lines(items)))
+
+
+@approved_only
+async def list_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    items = _numbered(update.effective_user.id, "weekly")
+    if not items:
+        await update.message.reply_text("No weekly reminders set.\n还没有设置每周提醒。")
+        return
+    await update.message.reply_text("\n".join(["📋 Your Weekly Reminders / 你的每周提醒:\n"] + _list_lines(items)))
 
 
 @approved_only
@@ -83,86 +287,54 @@ async def del_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("Usage: /delreminder <number>\nSee numbers with /listreminders")
         return
-    if not delete_reminder(telegram_id, context.args[0]):
+    removed = service.delete(telegram_id, context.args[0])
+    if removed is None:
         await update.message.reply_text("⚠️ No reminder with that number.\n找不到该编号的提醒。")
         return
-    await update.message.reply_text("✅ Reminder deleted. / 提醒已删除。")
+    await update.message.reply_text(f"✅ Deleted / 已删除:\n{_describe(removed)} — {removed['message']}")
 
 
-WEEKDAY_NAMES_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+@approved_only
+async def del_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Same numbers as /listreminders; refuses to delete anything that is not a weekly reminder."""
+    telegram_id = update.effective_user.id
+    if not context.args or not context.args[0].isdigit():
+        await update.message.reply_text("Usage: /delweekly <number>\nSee numbers with /listweekly")
+        return
+    number = int(context.args[0])
+    match = [r for i, r in _numbered(telegram_id) if i == number]
+    if not match or match[0]["kind"] != "weekly":
+        await update.message.reply_text("⚠️ No weekly reminder with that number.\n找不到该编号的每周提醒。")
+        return
+    removed = service.delete(telegram_id, number)
+    await update.message.reply_text(f"✅ Deleted / 已删除:\n{_describe(removed)} — {removed['message']}")
 
 
-WEEKDAY_NAMES_ZH = ["一", "二", "三", "四", "五", "六", "日"]
+# ── the one-minute tick ──────────────────────────────────────────────────────
 
+async def reminder_tick(context: ContextTypes.DEFAULT_TYPE, now: datetime = None):
+    """Run by the job queue every 60 seconds: send whatever is due, retry what failed, and tell the admin about
+    deliveries that were given up on. `now` can be passed in by tests."""
+    async def send_telegram(recipient, text):
+        await context.bot.send_message(chat_id=int(recipient), text=text)
 
-def schedule_weekly_reminder_job(job_queue, telegram_id: int, reminder: dict):
-    """(Re)schedule one recurring weekly-reminder job.
-
-    We store weekdays using Python's convention (0=Mon..6=Sun), matching
-    datetime.weekday() used everywhere else in this codebase (e.g.
-    sheets.py's weekday_avg). PTB's job_queue.run_daily() switched to a
-    different convention in v20 (0=Sun..6=Sat) — convert only at this call
-    site, never store or display the PTB-flavoured numbering.
-    """
-    job_name = f"weekly_{telegram_id}_{reminder['id']}"
-    for job in job_queue.get_jobs_by_name(job_name):
-        job.schedule_removal()
-    ptb_days = tuple((d + 1) % 7 for d in reminder["weekdays"])
-    job_queue.run_daily(
-        run_weekly_reminder,
-        time=dtime(hour=reminder["hour_utc"], minute=reminder["minute_utc"]),
-        days=ptb_days,
-        data={"telegram_id": telegram_id, "message": reminder["message"]},
-        name=job_name
-    )
-
-
-async def run_weekly_reminder(context: ContextTypes.DEFAULT_TYPE):
-    data = context.job.data
     try:
-        await context.bot.send_message(chat_id=data["telegram_id"], text=f"⏰ {data['message']}")
-    except Exception as e:
-        logger.error(f"Weekly reminder send failed for {data['telegram_id']}: {e}", exc_info=True)
+        result = await engine.run_tick(now or _now(), {"telegram": send_telegram})
+    except Exception:
+        logger.error("Reminder tick failed", exc_info=True)
+        return
+    for failed in result.failed:
+        try:
+            await context.bot.send_message(
+                chat_id=ADMIN_TELEGRAM_ID,
+                text=(f"⚠️ A reminder could not be delivered after {engine.MAX_ATTEMPTS} tries.\n"
+                      f"To: {failed['recipient']} ({failed['channel']})\n{failed['message']}\n"
+                      f"Error: {failed['error']}"))
+        except Exception:
+            logger.error("Could not tell the admin about a failed reminder", exc_info=True)
 
 
-def set_weekly_reminder(telegram_id: int, description, weekdays, time_str, job_queue) -> str:
-    """Shared by the LLM 'recurring_reminder' intent. Returns the reply text."""
-    if not description or not weekdays or not time_str:
-        return (
-            "⚠️ Please tell me *what*, *which days*, and *what time*.\n"
-            "请告诉我提醒内容、星期几和时间。\n"
-            "例 / e.g. `星期一到五早上9点半提醒我交Parking fee`"
-        )
-    try:
-        myt_h, myt_m = map(int, time_str.split(":"))
-        assert 0 <= myt_h <= 23 and 0 <= myt_m <= 59
-        weekdays = sorted(set(int(d) for d in weekdays))
-        assert weekdays and all(0 <= d <= 6 for d in weekdays)
-    except (ValueError, AssertionError, TypeError):
-        return "⚠️ Invalid time or weekdays.\n时间或星期几格式错误。"
-
-    utc_h = (myt_h - 8) % 24
-    rid = add_weekly_reminder(telegram_id, description, weekdays, utc_h, myt_m)
-    reminder = {"id": rid, "message": description, "weekdays": weekdays, "hour_utc": utc_h, "minute_utc": myt_m}
-    schedule_weekly_reminder_job(job_queue, telegram_id, reminder)
-
-    days_en = ", ".join(WEEKDAY_NAMES_EN[d] for d in weekdays)
-    days_zh = "、".join(WEEKDAY_NAMES_ZH[d] for d in weekdays)
-    period = "AM" if myt_h < 12 else "PM"
-    display_hour = myt_h % 12 or 12
-    return (
-        f"✅ Weekly reminder set: *{description}*\n"
-        f"Every {days_en} at {display_hour}:{myt_m:02d} {period} MYT\n\n"
-        f"✅ 每周提醒已设置：*{description}*\n"
-        f"每星期{days_zh} {myt_h:02d}:{myt_m:02d}（大马时间）"
-    )
-
-
-WEEKDAY_FULL_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-
-
-WEEKDAY_FULL_ZH = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-
+# ── parsing the days of /addweekly ───────────────────────────────────────────
 
 _EN_DAY_MAP = {
     "mon": 0, "monday": 0,
@@ -174,16 +346,13 @@ _EN_DAY_MAP = {
     "sun": 6, "sunday": 6,
 }
 
-
 _ZH_DAY_MAP = {
     "周一": 0, "星期一": 0, "周二": 1, "星期二": 1, "周三": 2, "星期三": 2,
     "周四": 3, "星期四": 3, "周五": 4, "星期五": 4, "周六": 5, "星期六": 5,
     "周日": 6, "周天": 6, "星期日": 6, "星期天": 6,
 }
 
-
 _ZH_DIGIT_MAP = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
-
 
 _DAY_KEYWORDS = {
     "daily": list(range(7)), "everyday": list(range(7)),
@@ -234,103 +403,3 @@ def parse_weekdays(text: str) -> list[int]:
         return sorted(set(_ZH_DIGIT_MAP[ch] for ch in text))
 
     return []
-
-
-@approved_only
-async def add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    telegram_id = update.effective_user.id
-
-    usage = (
-        "Usage: /addweekly <HH:MM> <days> <description>\n"
-        "Example: /addweekly 09:30 mon-fri parking fee\n"
-        "Days: mon/tue/.../sun, mon-fri, mon,wed,fri, weekdays, weekends, daily, "
-        "周一, 一二三四五, 工作日, 每天"
-    )
-    if len(context.args) < 3:
-        await update.message.reply_text(usage)
-        return
-
-    time_str, days_str = context.args[0], context.args[1]
-    description = " ".join(context.args[2:]).strip()
-
-    if not re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", time_str):
-        await update.message.reply_text("⚠️ Invalid time. Use HH:MM format, e.g. 09:30\n时间格式错误，请用 HH:MM，例如 09:30")
-        return
-    myt_h, myt_m = map(int, time_str.split(":"))
-
-    weekdays = parse_weekdays(days_str)
-    if not weekdays:
-        await update.message.reply_text(f"⚠️ Couldn't understand days: '{days_str}'\n无法识别星期：'{days_str}'\n\n{usage}")
-        return
-
-    if not description:
-        await update.message.reply_text(usage)
-        return
-
-    existing = list_weekly_reminders(telegram_id)
-    if any(r["message"].strip().lower() == description.lower() for r in existing):
-        await update.message.reply_text(
-            f"⚠️ A weekly reminder for '{description}' already exists. Use /delweekly first.\n"
-            f"已经存在同名的每周提醒 '{description}'，请先用 /delweekly 删除。"
-        )
-        return
-
-    utc_h = (myt_h - 8) % 24
-    rid = add_weekly_reminder(telegram_id, description, weekdays, utc_h, myt_m)
-    reminder = {"id": rid, "message": description, "weekdays": weekdays, "hour_utc": utc_h, "minute_utc": myt_m}
-    schedule_weekly_reminder_job(context.job_queue, telegram_id, reminder)
-
-    days_en = ", ".join(WEEKDAY_FULL_EN[d] for d in weekdays)
-    days_zh = "、".join(WEEKDAY_FULL_ZH[d] for d in weekdays)
-    await update.message.reply_text(
-        f"✅ Weekly reminder set!\n"
-        f"📝 {description}\n"
-        f"⏰ {myt_h:02d}:{myt_m:02d} MYT\n"
-        f"📅 {days_en}\n\n"
-        f"✅ 每周提醒已设置！\n"
-        f"📝 {description}\n"
-        f"⏰ {myt_h:02d}:{myt_m:02d} MYT\n"
-        f"📅 {days_zh}"
-    )
-
-
-@approved_only
-async def list_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    telegram_id = update.effective_user.id
-    items = list_weekly_reminders(telegram_id)
-    if not items:
-        await update.message.reply_text("No weekly reminders set.\n还没有设置每周提醒。")
-        return
-    lines = ["📋 Your Weekly Reminders / 你的每周提醒:\n"]
-    for i, r in enumerate(items, 1):
-        myt_h = (r["hour_utc"] + 8) % 24
-        days = ", ".join(WEEKDAY_NAMES_EN[d] for d in r["weekdays"])
-        lines.append(f"{i}. {r['message']} — {days} {myt_h:02d}:{r['minute_utc']:02d} MYT")
-    await update.message.reply_text("\n".join(lines))
-
-
-@approved_only
-async def del_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    telegram_id = update.effective_user.id
-    if not context.args or not context.args[0].isdigit():
-        await update.message.reply_text("Usage: /delweekly <number>\nSee numbers with /listweekly")
-        return
-    removed = delete_weekly_reminder(telegram_id, int(context.args[0]))
-    if not removed:
-        await update.message.reply_text("⚠️ No weekly reminder with that number.\n找不到该编号的每周提醒。")
-        return
-    for job in context.job_queue.get_jobs_by_name(f"weekly_{telegram_id}_{removed['id']}"):
-        job.schedule_removal()
-    await update.message.reply_text("✅ Weekly reminder deleted. / 每周提醒已删除。")
-
-
-async def run_daily_reminders(context: ContextTypes.DEFAULT_TYPE):
-    """One global job: lunar reminders for everyone + each user's own reminders."""
-    today = myt_now().date()
-    approved = [int(uid) for uid, info in get_all_users().items() if info.get("approved")]
-    outbox = check_lunar_reminders(today, approved) + check_and_fire_reminders(today)
-    for telegram_id, text in outbox:
-        try:
-            await context.bot.send_message(chat_id=telegram_id, text=text)
-        except Exception as e:
-            logger.error(f"Reminder send failed for {telegram_id}: {e}", exc_info=True)

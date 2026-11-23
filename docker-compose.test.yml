@@ -4,7 +4,7 @@
 # Reset (wipes all test data): docker compose -f docker-compose.test.yml down -v
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine   # same major version as production (Heroku export = PG 18)
     container_name: expense_test_db
     environment:
       POSTGRES_USER: expense
@@ -13,7 +13,7 @@ services:
     ports:
       - "127.0.0.1:5433:5432"                 # 5432 is already used by another program
     volumes:
-      - expense_test_data:/var/lib/postgresql/data
+      - expense_test_data:/var/lib/postgresql   # PG 18+ images need the mount one level up
 
   # Optional: phpMyAdmin-like web viewer. Open http://localhost:8081
   # Login: System=PostgreSQL, Server=db, Username=expense, Password=expense_local_only, Database=expense_test

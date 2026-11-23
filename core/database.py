@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import psycopg2
 from contextlib import contextmanager
@@ -34,51 +35,40 @@ def db_cursor(commit=False):
         conn.close()
 
 
+MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
+
+
+def run_migrations(conn, directory=MIGRATIONS_DIR):
+    """Apply every migrations/NNN_name.sql that is not recorded in schema_migrations yet, in file-name order.
+    Each file runs in its own transaction: if it fails, nothing from that file is kept and the error is raised.
+    Returns the list of versions applied now. Safe to call on every start (already applied files are skipped)."""
+    cur = conn.cursor()
+    cur.execute("CREATE TABLE IF NOT EXISTS schema_migrations "
+                "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+    conn.commit()
+    applied = []
+    for path in sorted(Path(directory).glob("*.sql")):
+        version = path.stem
+        try:
+            cur.execute("SELECT pg_advisory_xact_lock(727274)")  # two processes must not migrate at the same time
+            cur.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (version,))
+            if cur.fetchone():
+                conn.commit()
+                continue
+            cur.execute(path.read_text(encoding="utf-8"))
+            cur.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
+            conn.commit()
+            applied.append(version)
+        except Exception:
+            conn.rollback()
+            raise
+    return applied
+
+
 def init_db():
-    with db_cursor(commit=True) as cur:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                telegram_id BIGINT PRIMARY KEY,
-                username TEXT,
-                full_name TEXT,
-                approved BOOLEAN NOT NULL DEFAULT FALSE,
-                sheet_id TEXT
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS recurring_items (
-                id SERIAL PRIMARY KEY,
-                telegram_id BIGINT REFERENCES users(telegram_id) ON DELETE CASCADE,
-                name TEXT NOT NULL,
-                amount NUMERIC(10,2) NOT NULL,
-                day INT NOT NULL,
-                UNIQUE (telegram_id, name)
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS recurring_log_time (
-                telegram_id BIGINT PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
-                log_time TEXT NOT NULL DEFAULT '00:00'
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS reminders (
-                id TEXT PRIMARY KEY,
-                telegram_id BIGINT REFERENCES users(telegram_id) ON DELETE CASCADE,
-                description TEXT NOT NULL,
-                date DATE NOT NULL,
-                notified_3days BOOLEAN NOT NULL DEFAULT FALSE,
-                notified_1day BOOLEAN NOT NULL DEFAULT FALSE
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS weekly_reminders (
-                id TEXT PRIMARY KEY,
-                seq BIGSERIAL,
-                telegram_id BIGINT REFERENCES users(telegram_id) ON DELETE CASCADE,
-                message TEXT NOT NULL,
-                weekdays SMALLINT[] NOT NULL,
-                hour_utc SMALLINT NOT NULL,
-                minute_utc SMALLINT NOT NULL
-            )
-        """)
+    """Bring the database up to date (called at startup). The tables are defined in migrations/*.sql."""
+    conn = get_conn()
+    try:
+        run_migrations(conn)
+    finally:
+        conn.close()

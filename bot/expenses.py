@@ -12,7 +12,7 @@ from bot.formatting import (
     fmt_field, format_monthly_summary, date_label
 )
 from bot.guide import GUIDE_MENU_TEXT, GUIDE_TOPICS, guide_menu_keyboard, back_to_menu_keyboard
-from bot.reminders import set_reminder, set_weekly_reminder
+from bot.reminders import propose_once, propose_weekly
 from config import ADMIN_TELEGRAM_ID
 from core import expense_store as store
 from core import llm
@@ -60,22 +60,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── REMINDER ──
     if intent == "reminder":
-        await update.message.reply_text(
-            set_reminder(telegram_id, parsed.get("reminder_description"),
-                          parsed.get("reminder_date")),
-            parse_mode="Markdown"
+        await propose_once(
+            update.message, telegram_id, parsed.get("reminder_description"), parsed.get("reminder_date"),
+            parsed.get("reminder_time"), parsed.get("reminder_lead_days")
         )
         return
 
     # ── RECURRING (WEEKLY) REMINDER ──
     if intent == "recurring_reminder":
-        await update.message.reply_text(
-            set_weekly_reminder(
-                telegram_id, parsed.get("reminder_description"),
-                parsed.get("reminder_weekdays"), parsed.get("reminder_time"),
-                context.job_queue
-            ),
-            parse_mode="Markdown"
+        await propose_weekly(
+            update.message, telegram_id, parsed.get("reminder_description"),
+            parsed.get("reminder_weekdays"), parsed.get("reminder_time")
         )
         return
 

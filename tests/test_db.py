@@ -1,14 +1,13 @@
 """Database tests against the LOCAL test Postgres (docker-compose.test.yml).
 config.py refuses to start in test mode unless DATABASE_URL is a local database.
 """
-import subprocess
-import sys
 import unittest
 
 # --- imports (the only lines that change when files move) ---
 from core.database import init_db, db_cursor
 from core import users
 from core import recurring
+from core.reminders import service
 # -------------------------------------------------------------
 
 TEST_USER = -2  # fake user id used only by these tests
@@ -40,6 +39,16 @@ class Users(unittest.TestCase):
         users.reject_user(TEST_USER)
         self.assertIsNone(users.get_user(TEST_USER))
 
+    def test_an_approved_user_gets_the_lunar_reminder_exactly_once(self):
+        users.add_pending_user(TEST_USER, "tester", "Test User")
+        self.assertEqual(service.list_for(TEST_USER), [])                     # pending users have none
+        users.approve_user(TEST_USER, "sheet-1")
+        users.approve_user(TEST_USER, "sheet-2")                               # approving again must not add another
+        [rule] = service.list_for(TEST_USER)
+        self.assertEqual((rule["kind"], rule["lunar_days"], rule["lead_days"]), ("lunar", [1, 15], [1, 3]))
+        users.reject_user(TEST_USER)
+        self.assertEqual(service.list_for(TEST_USER), [])                      # removed together with the user
+
 
 class Recurring(unittest.TestCase):
     def setUp(self):
@@ -61,21 +70,6 @@ class Recurring(unittest.TestCase):
         self.assertEqual(recurring.get_log_time(TEST_USER), "00:00")
         recurring.set_log_time(TEST_USER, "01:30")
         self.assertEqual(recurring.get_log_time(TEST_USER), "01:30")
-
-
-class ModuleSelfTests(unittest.TestCase):
-    """reminders and weekly reminders keep their own built-in self-test (python <file>); run them as a subprocess."""
-
-    def run_selftest(self, *cmd):
-        done = subprocess.run([sys.executable, *cmd], capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertTrue(done.stdout.strip().endswith("ok"), done.stdout)
-
-    def test_reminders(self):
-        self.run_selftest("-m", "core.reminders.once")
-
-    def test_weekly_reminders(self):
-        self.run_selftest("-m", "core.reminders.weekly")
 
 
 if __name__ == "__main__":
