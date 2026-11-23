@@ -60,6 +60,15 @@ class UserFunctions(unittest.TestCase):
         self.assertIsNone(users.get_whatsapp_number(U))
         self.assertIsNone(users.get_whatsapp_number(-999))                 # unknown user: no number, no error
 
+    def test_anybody_using_whatsapp(self):
+        users.set_whatsapp_number(U, "60123456789")
+        self.assertTrue(users.any_whatsapp_number())
+        users.set_whatsapp_number(U, None)
+        with db_cursor() as cur:
+            cur.execute("SELECT count(*) FROM users WHERE whatsapp_number IS NOT NULL")
+            others = cur.fetchone()[0]
+        self.assertEqual(users.any_whatsapp_number(), others > 0)       # only other users can keep it True
+
 
 class Prompt(unittest.TestCase):
     def test_the_prompt_still_formats_and_knows_about_the_channel(self):

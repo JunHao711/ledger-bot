@@ -155,22 +155,16 @@ class SetWhatsApp(DbCase):
         self.assertIn(f"+{SENDER}", text)
         self.assertIn("contacts", text)
         self.assertIn("hi", text)
+        self.assertIn("sends nothing", text)
         self.assertIsNone(users.get_whatsapp_number(ADMIN))
         self.send.assert_not_called()
 
-    async def test_save_sends_a_test_message_and_only_then_remembers_the_number(self):
+    async def test_save_remembers_the_number_and_sends_nothing(self):
         update = await self.command(NUMBER)
         query = await self.press(update, 0)
-        self.send.assert_awaited_once_with(NUMBER, bot_wa.TEST_TEXT)
         self.assertEqual(users.get_whatsapp_number(ADMIN), NUMBER)
-        self.assertIn("Saved", query.edit_message_text.call_args.args[0])
-
-    async def test_if_the_test_message_fails_the_number_is_not_saved(self):
-        self.send.side_effect = whatsapp.WhatsAppError("WhatsApp is not connected")
-        update = await self.command(NUMBER)
-        query = await self.press(update, 0)
-        self.assertIsNone(users.get_whatsapp_number(ADMIN))
-        self.assertIn("NOT saved", query.edit_message_text.call_args.args[0])
+        self.assertIn(f"Saved +{NUMBER}", query.edit_message_text.call_args.args[0])
+        self.send.assert_not_called()                                           # no message to the user's phone
 
     async def test_cancel_a_stranger_and_an_old_button(self):
         update = await self.command(NUMBER)

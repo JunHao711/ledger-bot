@@ -9,7 +9,7 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, Cal
 from bot.admin import start, list_users, approve, reject, handle_reject_callback, model_command, status
 from bot.expenses import handle_message, handle_callback, undo
 from bot.guide import guide
-from bot.whatsapp import link_whatsapp, set_whatsapp, handle_whatsapp_callback
+from bot.whatsapp import link_whatsapp, set_whatsapp, handle_whatsapp_callback, whatsapp_health, HEALTH_EVERY
 from bot.recurring import (
     add_recurring, list_recurring, del_recurring, set_recurring_time, schedule_recurring_job
 )
@@ -76,6 +76,8 @@ def build_app():
     # ALL reminders (one-off, weekly, lunar): one job that checks the database every minute and sends what is due.
     # Nothing is kept in memory, so a restart loses nothing (see core/reminders/engine.py).
     app.job_queue.run_repeating(reminder_tick, interval=60, first=5, name="reminder_tick")
+    # WhatsApp connection: heal what can be healed, warn the admin on Telegram when it stays down (see bot/whatsapp.py).
+    app.job_queue.run_repeating(whatsapp_health, interval=HEALTH_EVERY, first=60, name="whatsapp_health")
     return app
 
 

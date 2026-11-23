@@ -103,3 +103,10 @@ def get_whatsapp_number(telegram_id: int):
         cur.execute("SELECT whatsapp_number FROM users WHERE telegram_id = %s", (telegram_id,))
         row = cur.fetchone()
         return row[0] if row else None
+
+
+def any_whatsapp_number() -> bool:
+    """Is anybody using WhatsApp reminders? (Decides whether a dropped connection is worth a warning.)"""
+    with db_cursor() as cur:
+        cur.execute("SELECT EXISTS (SELECT 1 FROM users WHERE whatsapp_number IS NOT NULL)")
+        return cur.fetchone()[0]

@@ -4,6 +4,7 @@ from telegram.ext import ContextTypes
 
 from bot.common import admin_only, bot_start_time, daily_tokens, stats, pending_reminders
 from bot.reminders import remember_pending, confirm_buttons
+from bot.whatsapp import status_line
 from bot.recurring import schedule_recurring_job
 from config import ADMIN_TELEGRAM_ID
 from core import llm
@@ -217,7 +218,8 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"❌ Total errors logged: {recent_errors}\n"
         f"🧠 Current model: `{llm.LLM_MODEL}`\n"
         f"💡 Tokens used today: {daily_tokens['total']} "
-        f"({daily_tokens['prompt']} prompt + {daily_tokens['completion']} completion)\n\n"
+        f"({daily_tokens['prompt']} prompt + {daily_tokens['completion']} completion)\n"
+        f"{await status_line()}\n\n"
         f"🕐 Started: {bot_start_time.strftime('%Y-%m-%d %H:%M:%S')}",
         parse_mode="Markdown"
     )

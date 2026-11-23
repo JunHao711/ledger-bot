@@ -7,6 +7,7 @@ import logging
 from telegram import InputMediaPhoto
 
 from bot.common import admin_only, pending_reminders
+from config import ADMIN_TELEGRAM_ID
 from bot.reminders import confirm_buttons, remember_pending
 from core import users, whatsapp
 
@@ -106,13 +107,12 @@ async def link_whatsapp(update, context):
 
 SETWA_USAGE = ("Usage: /setwhatsapp <your own WhatsApp number>\nExample: /setwhatsapp +60 12-345 6789\n"
                "用法：/setwhatsapp <你自己的 WhatsApp 号码>")
-TEST_TEXT = ("✅ WhatsApp reminders are now connected. This is a test message.\n"
-             "WhatsApp 提醒已连接，这是一条测试消息。")
 
 
 @admin_only
 async def set_whatsapp(update, context):
-    """Preview first; the number is saved (and a test message sent) only when Save is pressed."""
+    """Preview first; the number is saved only when Save is pressed. Nothing is ever sent to it from here: that the
+    number is on WhatsApp was checked above, and the first real reminder is the real test."""
     message = update.message
     if not whatsapp.configured():
         await message.reply_text(NOT_CONFIGURED)
@@ -146,12 +146,12 @@ async def set_whatsapp(update, context):
         f"1) save +{state['number']} in your contacts\n"
         f"2) send it a message, e.g. \"hi\" (so WhatsApp does not treat the reminders as spam)\n"
         f"保存之前，请在你的手机上：① 把 +{state['number']} 存进通讯录 ② 给它发一句 hi（避免被当成垃圾信息）\n\n"
-        f"Pressing Save sends a test message to +{number}.\n按 Save 会向 +{number} 发一条测试消息。",
+        f"Saving sends nothing to +{number}. / 保存不会向 +{number} 发任何消息。",
         reply_markup=confirm_buttons("✅ Save", "wa_save", token, "wa_cancel"))
 
 
 async def handle_whatsapp_callback(update, context):
-    """Save / Cancel under the /setwhatsapp preview. Save = send the test message, and only if it went out, remember."""
+    """Save / Cancel under the /setwhatsapp preview."""
     query = update.callback_query
     action, _, token = query.data.partition(":")
     pending = pending_reminders.get(token)
@@ -168,14 +168,68 @@ async def handle_whatsapp_callback(update, context):
         await query.edit_message_text("❌ Cancelled. Nothing was saved.\n已取消，没有保存。")
         return
     number = pending["number"]
-    try:
-        await whatsapp.send_throttled(number, TEST_TEXT)
-    except whatsapp.WhatsAppError as e:
-        await query.edit_message_text(f"⚠️ The test message could not be sent, so the number was NOT saved.\n{e}\n"
-                                      "测试消息没有发出去，号码没有保存。")
-        return
     await asyncio.to_thread(users.set_whatsapp_number, pending["telegram_id"], number)
     await query.edit_message_text(
-        f"✅ Saved. A test message was sent to +{number}.\n"
-        "Now use /remindwa and /addweeklywa (or say \"…on WhatsApp\").\n"
-        f"已保存，测试消息已发到 +{number}。现在可以用 /remindwa、/addweeklywa，或在句子里说“用 WhatsApp 提醒我…”。")
+        f"✅ Saved +{number}. Now use /remindwa and /addweeklywa (or say \"…on WhatsApp\").\n"
+        f"已保存 +{number}。现在可以用 /remindwa、/addweeklywa，或在句子里说“用 WhatsApp 提醒我…”。")
+
+
+# ── keeping an eye on the connection ─────────────────────────────────────────
+
+HEALTH_EVERY = 300          # seconds between checks (set in main.py)
+BAD_BEFORE_ALERT = 3        # problems that may fix themselves (restart, network blip) must last this many checks (~15 min)
+_health = {"bad": 0, "alerted": False}
+
+
+async def whatsapp_health(context):
+    """Scheduled job. Heals what can be healed quietly (a stopped or failed session is started again) and tells the
+    admin on Telegram when WhatsApp stays down, or at once when it is logged out and a QR scan is needed. Says so
+    again when it is back. Silent while nobody uses WhatsApp reminders."""
+    if not whatsapp.configured() or not await asyncio.to_thread(users.any_whatsapp_number):
+        return
+    needs_scan = False
+    try:
+        state = await asyncio.to_thread(whatsapp.status)
+        if state["state"] in ("STOPPED", "FAILED"):
+            state = await asyncio.to_thread(whatsapp.ensure_started)
+        problem = None if state["state"] == "WORKING" else f"state: {state['state']}"
+        needs_scan = state["state"] in ("SCAN_QR_CODE", "NOT_CREATED")
+    except whatsapp.WhatsAppError as e:
+        problem = str(e)
+    if problem is None:
+        if _health["alerted"]:
+            await _tell_admin(context, "✅ WhatsApp is connected again.\nWhatsApp 已恢复连接。")
+        _health.update(bad=0, alerted=False)
+        return
+    _health["bad"] += 1
+    if _health["alerted"] or not (needs_scan or _health["bad"] >= BAD_BEFORE_ALERT):
+        return
+    _health["alerted"] = True
+    if needs_scan:
+        await _tell_admin(context, f"⚠️ WhatsApp is not linked any more ({problem}). WhatsApp reminders cannot be "
+                                   "delivered until you scan a QR code again: send /linkwhatsapp.\n"
+                                   "WhatsApp 已经断开，请发送 /linkwhatsapp 重新扫码，否则 WhatsApp 提醒发不出去。")
+    else:
+        await _tell_admin(context, f"⚠️ WhatsApp has been unavailable for about {BAD_BEFORE_ALERT * HEALTH_EVERY // 60} "
+                                   f"minutes ({problem}). Reminders are retried, but check the WAHA container.\n"
+                                   "WhatsApp 已经约 15 分钟不可用，请检查 WAHA 容器。")
+
+
+async def _tell_admin(context, text: str):
+    try:
+        await context.bot.send_message(chat_id=ADMIN_TELEGRAM_ID, text=text)
+    except Exception:
+        logger.error("Could not tell the admin about the WhatsApp connection", exc_info=True)
+
+
+async def status_line() -> str:
+    """One line for /status. State names go in backticks because /status is sent as Markdown (underscores)."""
+    if not whatsapp.configured():
+        return "📱 WhatsApp: not set up"
+    try:
+        state = await asyncio.to_thread(whatsapp.status)
+    except whatsapp.WhatsAppError:
+        return "📱 WhatsApp: ⚠️ gateway unreachable"
+    if state["state"] == "WORKING":
+        return f"📱 WhatsApp: linked as +{state['number']}"
+    return f"📱 WhatsApp: ⚠️ `{state['state']}`"
