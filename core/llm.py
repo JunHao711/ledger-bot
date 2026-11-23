@@ -1,3 +1,4 @@
+import openai
 from openai import OpenAI
 from dotenv import set_key
 from config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL, LLM_MODEL
@@ -5,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+import time
 
 # .env overrides config.py's default so /model switches survive a restart
 LLM_MODEL = os.getenv("LLM_MODEL", LLM_MODEL)
@@ -13,6 +15,30 @@ client = OpenAI(
     api_key=OPENROUTER_API_KEY,
     base_url=OPENROUTER_BASE_URL
 )
+
+
+class LLMUnavailable(Exception):
+    """The AI service did not answer (busy, rate-limited, down). Not the same as "it answered, nothing was found"."""
+
+
+# Worth trying again: the provider is busy (429), has a hiccup (5xx) or the network blinked. Anything else
+# (wrong key, no credit, bad request) would fail again, so it is reported straight away.
+_TRANSIENT = (openai.RateLimitError, openai.APIConnectionError, openai.APITimeoutError, openai.InternalServerError)
+RETRY_DELAYS = (1, 3)       # seconds to wait before the 2nd and the 3rd attempt
+
+
+def _chat(**kwargs):
+    """client.chat.completions.create with a couple of retries. Raises LLMUnavailable when the service stays down."""
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            return client.chat.completions.create(**kwargs)
+        except _TRANSIENT as e:
+            if attempt == len(RETRY_DELAYS):
+                raise LLMUnavailable(str(e)) from e
+            print(f"LLM busy ({type(e).__name__}), retrying in {RETRY_DELAYS[attempt]}s")
+            time.sleep(RETRY_DELAYS[attempt])
+        except openai.OpenAIError as e:
+            raise LLMUnavailable(str(e)) from e
 
 
 def switch_model(new_model: str):
@@ -278,7 +304,7 @@ def _fix_remarks_amounts(remarks: str, other) -> str:
 
 def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
     try:
-        response = client.chat.completions.create(
+        response = _chat(
             model=LLM_MODEL,
             messages=[
                 {"role": "system", "content": get_prompt()},
@@ -341,7 +367,9 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
 
         return parsed, usage
 
-    except Exception as e:
+    except LLMUnavailable:
+        raise                       # the caller tells the user the AI service is busy
+    except Exception as e:          # the AI answered but not in a usable form
         print(f"LLM error: {e}")
         return None, None
 
@@ -385,7 +413,7 @@ Data:
 """
 
     try:
-        response = client.chat.completions.create(
+        response = _chat(
             model=LLM_MODEL,
             messages=[{"role": "user", "content": prompt}],
             max_tokens=350,

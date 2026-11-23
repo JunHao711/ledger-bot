@@ -16,10 +16,14 @@ from bot.reminders import propose_once, propose_weekly
 from config import ADMIN_TELEGRAM_ID
 from core import expense_store as store
 from core import llm
-from core.llm import parse_expense, switch_model
+from core.llm import parse_expense, switch_model, LLMUnavailable
 from core.users import is_approved
 
 logger = logging.getLogger(__name__)
+
+# The AI service did not answer (busy / rate-limited). Nothing was saved or changed.
+AI_BUSY_TEXT = ("⏳ The AI service is busy right now, so I couldn't read your message. Please send it again in a minute.\n"
+                "AI 服务暂时繁忙，没能读懂你的消息，请一分钟后再发一次。")
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -35,7 +39,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message.text
     await update.message.reply_text("🔍 Parsing your message...")
 
-    parsed, usage = await asyncio.to_thread(parse_expense, message) # parse_expense: pass your msg to LLM
+    try:
+        parsed, usage = await asyncio.to_thread(parse_expense, message) # parse_expense: pass your msg to LLM
+    except LLMUnavailable:
+        await update.message.reply_text(AI_BUSY_TEXT)
+        return
     track_token_usage(usage)
     if not parsed:
         await update.message.reply_text(format_nothing_found(), parse_mode="Markdown")
@@ -77,6 +85,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 insight = await asyncio.to_thread(llm.get_financial_insight, summary)
                 if insight:
                     text += f"\n\n🧑‍💼 *Financial Advisor / 理财建议:*\n{insight}"
+                else:
+                    text += "\n\n🧑‍💼 Financial advice is unavailable right now, ask again later. / 理财建议暂时无法生成，稍后再试。"
             await processing_msg.edit_text(text, parse_mode="Markdown")
         except Exception as e:
             logger.error(f"Monthly summary error: {e}", exc_info=True)
