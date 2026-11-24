@@ -3,6 +3,7 @@ website later), so the rules (validation, when the first fire time is) live in o
 
 All times are Malaysia time. `now` can be passed in so tests can use a fake clock.
 """
+import re
 from datetime import date, datetime, time, timezone
 
 from psycopg2.extras import RealDictCursor
@@ -10,8 +11,9 @@ from psycopg2.extras import RealDictCursor
 from core.database import get_conn
 from core.reminders.schedule import next_fire
 
-COLUMNS = ("id, telegram_id, kind, message, channel, time_of_day, once_date, weekdays, lunar_days, lead_days, "
-           "enabled, next_fire_at, last_fired_at, finished_at, created_at")
+COLUMNS = ("id, telegram_id, kind, message, channel, recipient, recipient_label, time_of_day, once_date, weekdays, "
+           "lunar_days, lead_days, enabled, next_fire_at, last_fired_at, finished_at, created_at")
+RECIPIENT = re.compile(r"[0-9]{8,15}|[0-9]+(-[0-9]+)?@g\.us")   # a number, or a WhatsApp group id
 
 DEFAULT_LUNAR_MESSAGE = "记得准备相关开销 🙏"
 
@@ -23,24 +25,16 @@ def _leads(lead_days) -> list:
     return leads
 
 
-def _whatsapp_number(telegram_id: int):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT whatsapp_number FROM users WHERE telegram_id = %s", (telegram_id,))
-        row = cur.fetchone()
-        return row[0] if row else None
-    finally:
-        conn.close()
-
-
 def _insert(rule: dict, now: datetime) -> str:
     if not rule["message"] or not str(rule["message"]).strip():
         raise ValueError("a reminder needs a message")
     if rule["channel"] not in ("telegram", "whatsapp"):
         raise ValueError("channel must be telegram or whatsapp")
-    if rule["channel"] == "whatsapp" and not _whatsapp_number(rule["telegram_id"]):
-        raise ValueError("set your WhatsApp number first with /setwhatsapp")
+    if rule["channel"] == "whatsapp":
+        if not RECIPIENT.fullmatch(rule.get("recipient") or ""):
+            raise ValueError("a WhatsApp reminder needs a recipient: a phone number or a group")
+    else:
+        rule = {**rule, "recipient": None, "recipient_label": None}      # Telegram reminders go to the user
     first = next_fire(rule, now)
     if first is None:
         raise ValueError("that time has already passed: the reminder would never fire")
@@ -48,10 +42,11 @@ def _insert(rule: dict, now: datetime) -> str:
     try:
         cur = conn.cursor()
         cur.execute(
-            """INSERT INTO reminder_rules (telegram_id, kind, message, channel, time_of_day, once_date, weekdays,
-                                           lunar_days, lead_days, next_fire_at, created_at)
-               VALUES (%(telegram_id)s, %(kind)s, %(message)s, %(channel)s, %(time_of_day)s, %(once_date)s,
-                       %(weekdays)s, %(lunar_days)s, %(lead_days)s, %(next_fire_at)s, %(created_at)s)
+            """INSERT INTO reminder_rules (telegram_id, kind, message, channel, recipient, recipient_label, time_of_day,
+                                           once_date, weekdays, lunar_days, lead_days, next_fire_at, created_at)
+               VALUES (%(telegram_id)s, %(kind)s, %(message)s, %(channel)s, %(recipient)s, %(recipient_label)s,
+                       %(time_of_day)s, %(once_date)s, %(weekdays)s, %(lunar_days)s, %(lead_days)s, %(next_fire_at)s,
+                       %(created_at)s)
                RETURNING id""",
             {**rule, "next_fire_at": first.at, "created_at": now},
         )
@@ -63,33 +58,34 @@ def _insert(rule: dict, now: datetime) -> str:
 
 
 def add_once(telegram_id: int, message: str, once_date: date, time_of_day: time, lead_days=(0,),
-             channel: str = "telegram", now: datetime = None) -> str:
-    """A reminder about one date. lead_days = days before to remind as well (0 = the day itself)."""
+             channel: str = "telegram", now: datetime = None, recipient: str = None, recipient_label: str = None) -> str:
+    """A reminder about one date. lead_days = days before to remind as well (0 = the day itself).
+    A WhatsApp reminder needs `recipient` (digits or a group id); `recipient_label` is how it is shown to the user."""
     return _insert({"telegram_id": telegram_id, "kind": "once", "message": message.strip(), "channel": channel,
-                    "time_of_day": time_of_day, "once_date": once_date, "weekdays": None, "lunar_days": None,
+                    "recipient": recipient, "recipient_label": recipient_label, "time_of_day": time_of_day, "once_date": once_date, "weekdays": None, "lunar_days": None,
                     "lead_days": _leads(lead_days)}, now or datetime.now(timezone.utc))
 
 
 def add_weekly(telegram_id: int, message: str, weekdays, time_of_day: time, channel: str = "telegram",
-               now: datetime = None) -> str:
+               now: datetime = None, recipient: str = None, recipient_label: str = None) -> str:
     """Every week on these weekdays (0=Mon .. 6=Sun) at this time."""
     days = sorted({int(d) for d in weekdays})
     if not days or days[0] < 0 or days[-1] > 6:
         raise ValueError("weekdays must be numbers 0 (Mon) to 6 (Sun)")
     return _insert({"telegram_id": telegram_id, "kind": "weekly", "message": message.strip(), "channel": channel,
-                    "time_of_day": time_of_day, "once_date": None, "weekdays": days, "lunar_days": None,
+                    "recipient": recipient, "recipient_label": recipient_label, "time_of_day": time_of_day, "once_date": None, "weekdays": days, "lunar_days": None,
                     "lead_days": [0]}, now or datetime.now(timezone.utc))
 
 
 def add_lunar(telegram_id: int, message: str, lunar_days, time_of_day: time, lead_days=(0,),
-              channel: str = "telegram", now: datetime = None) -> str:
+              channel: str = "telegram", now: datetime = None, recipient: str = None, recipient_label: str = None) -> str:
     """On these lunar days (e.g. 1 and 15) at this time; lead_days = days before to remind as well."""
     days = sorted({int(d) for d in lunar_days})
     if not days or days[0] < 1 or days[-1] > 30:
         raise ValueError("lunar_days must be numbers 1 to 30")
     return _insert({"telegram_id": telegram_id, "kind": "lunar", "message": message.strip() or DEFAULT_LUNAR_MESSAGE,
-                    "channel": channel, "time_of_day": time_of_day, "once_date": None, "weekdays": None,
-                    "lunar_days": days, "lead_days": _leads(lead_days)}, now or datetime.now(timezone.utc))
+                    "channel": channel, "recipient": recipient, "recipient_label": recipient_label,
+                    "time_of_day": time_of_day, "once_date": None, "weekdays": None, "lunar_days": days, "lead_days": _leads(lead_days)}, now or datetime.now(timezone.utc))
 
 
 def ensure_default_lunar(telegram_id: int, now: datetime = None):

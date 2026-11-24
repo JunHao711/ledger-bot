@@ -22,8 +22,8 @@ TOO_LATE = timedelta(hours=24)    # a fire older than this (the bot was down for
 LEASE = timedelta(minutes=5)      # a claimed delivery is not claimed again for this long (covers a crash mid-send)
 MAX_ROUNDS = 50
 
-RULE_COLUMNS = ("id, telegram_id, kind, message, channel, time_of_day, once_date, weekdays, lunar_days, lead_days, "
-                "next_fire_at, last_fired_at, created_at")
+RULE_COLUMNS = ("id, telegram_id, kind, message, channel, recipient, time_of_day, once_date, weekdays, lunar_days, "
+                "lead_days, next_fire_at, last_fired_at, created_at")
 
 
 @dataclass
@@ -45,12 +45,9 @@ def _fire_rule(cur, rule: dict, now: datetime) -> int:
         return 0
     late = now - fire.at
     status, error = ("skipped", "too late (the bot was down)") if late > TOO_LATE else ("pending", None)
-    recipient = str(rule["telegram_id"])
-    if rule["channel"] == "whatsapp":
-        # the number the user has NOW; empty if they removed it -> the send fails, is retried, then the admin is told
-        cur.execute("SELECT whatsapp_number FROM users WHERE telegram_id = %s", (rule["telegram_id"],))
-        row = cur.fetchone()
-        recipient = (row["whatsapp_number"] if row else None) or ""
+    # Telegram: the user's own chat. WhatsApp: the recipient saved WITH the reminder (never looked up again, so editing
+    # a contact cannot redirect it). Empty only for a very old rule: the send fails, is retried, then the admin is told.
+    recipient = (rule["recipient"] or "") if rule["channel"] == "whatsapp" else str(rule["telegram_id"])
     cur.execute(
         """INSERT INTO deliveries (rule_id, fire_at, channel, recipient, message, status, last_error, next_attempt_at)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (rule_id, fire_at) DO NOTHING""",

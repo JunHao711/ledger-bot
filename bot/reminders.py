@@ -115,7 +115,8 @@ def _preview_text(p: dict, question: bool = True) -> str:
 
 def _once_pending(telegram_id, description, date_str, time_str, lead_days, channel="telegram"):
     """Returns (pending, None) or (None, error_text)."""
-    if channel == "whatsapp" and not users.get_whatsapp_number(telegram_id):
+    to = users.get_whatsapp_number(telegram_id) if channel == "whatsapp" else None   # interim: 5.3 replaces this by contacts
+    if channel == "whatsapp" and not to:
         return None, NO_WA_NUMBER
     if not description or not str(description).strip() or not date_str:
         return None, ONCE_USAGE
@@ -137,11 +138,13 @@ def _once_pending(telegram_id, description, date_str, time_str, lead_days, chann
     if first is None:
         return None, TIME_PASSED
     return {"kind": "once", "telegram_id": telegram_id, "message": str(description).strip(), "once_date": day,
-            "time_of_day": t, "lead_days": leads, "first": first, "channel": channel}, None
+            "time_of_day": t, "lead_days": leads, "first": first, "channel": channel,
+            "recipient": to, "recipient_label": f"+{to}" if to else None}, None
 
 
 def _weekly_pending(telegram_id, description, weekdays, time_str, channel="telegram"):
-    if channel == "whatsapp" and not users.get_whatsapp_number(telegram_id):
+    to = users.get_whatsapp_number(telegram_id) if channel == "whatsapp" else None
+    if channel == "whatsapp" and not to:
         return None, NO_WA_NUMBER
     if not description or not str(description).strip() or not weekdays or not time_str:
         return None, ("⚠️ Please tell me what, which days, and what time.\n"
@@ -161,7 +164,8 @@ def _weekly_pending(telegram_id, description, weekdays, time_str, channel="teleg
                       f"已经存在同名的每周提醒 '{message}'，请先用 /delreminder 删除。")
     rule = {"kind": "weekly", "weekdays": days, "time_of_day": t, "lead_days": [0]}
     return {"kind": "weekly", "telegram_id": telegram_id, "message": message, "weekdays": days, "time_of_day": t,
-            "lead_days": [0], "first": next_fire(rule, _now()), "channel": channel}, None
+            "lead_days": [0], "first": next_fire(rule, _now()), "channel": channel,
+            "recipient": to, "recipient_label": f"+{to}" if to else None}, None
 
 
 def remember_pending(pending: dict) -> str:
@@ -231,10 +235,12 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
     try:
         if pending["kind"] == "once":
             service.add_once(pending["telegram_id"], pending["message"], pending["once_date"],
-                             pending["time_of_day"], pending["lead_days"], channel=pending.get("channel", "telegram"))
+                             pending["time_of_day"], pending["lead_days"], channel=pending.get("channel", "telegram"),
+                             recipient=pending.get("recipient"), recipient_label=pending.get("recipient_label"))
         else:
             service.add_weekly(pending["telegram_id"], pending["message"], pending["weekdays"],
-                               pending["time_of_day"], channel=pending.get("channel", "telegram"))
+                               pending["time_of_day"], channel=pending.get("channel", "telegram"),
+                               recipient=pending.get("recipient"), recipient_label=pending.get("recipient_label"))
     except ValueError as e:  # e.g. the time passed while the preview was open
         await query.edit_message_text(f"⚠️ Could not save: {e}\n无法保存。")
         return

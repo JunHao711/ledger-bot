@@ -281,7 +281,7 @@ class WhatsAppReminders(DbCase):
         from core.reminders.schedule import MYT
         users.set_whatsapp_number(U, NUMBER)
         service.add_once(U, "wa now", date(2026, 11, 22), time(14, 0), channel="whatsapp",
-                         now=datetime(2026, 11, 22, 13, tzinfo=MYT))
+                         now=datetime(2026, 11, 22, 13, tzinfo=MYT), recipient=NUMBER)
         _, context = fake(U)
         with patch.object(reminders.whatsapp, "send_throttled", new=AsyncMock()) as send:
             await reminders.reminder_tick(context, now=datetime(2026, 11, 22, 14, 0, 30, tzinfo=MYT))

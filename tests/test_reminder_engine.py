@@ -3,7 +3,7 @@ Nothing is sent anywhere: the "Telegram" is a Python object that records what it
 import unittest
 from datetime import date, datetime, time
 
-from core import users
+from core import contacts, users
 from core.database import db_cursor, init_db
 from core.reminders import engine, service
 from core.reminders.schedule import MYT
@@ -143,8 +143,8 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.tg.mine()), 1)
 
     async def test_a_channel_without_a_sender_is_a_failure_not_a_crash(self):
-        users.set_whatsapp_number(U, "60123456789")
-        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
+        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13),
+                         recipient="60123456789")
         r = await self.tick(T(2026, 11, 22, 14, 0, 30))                        # self.senders has no "whatsapp" yet
         self.assertEqual((r.sent, r.retrying), (0, 1))
         self.assertIn("no sender for channel 'whatsapp'", deliveries()[0][2])
@@ -157,9 +157,9 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(whatsapp_sent, ["60123456789"])                       # ...and the waiting message goes out
         self.assertEqual(self.tg.mine(), [])                                   # and never on Telegram
 
-    async def test_a_whatsapp_reminder_goes_to_the_users_number_not_their_telegram_id(self):
-        users.set_whatsapp_number(U, "60123456789")
-        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
+    async def test_a_whatsapp_reminder_goes_to_its_own_recipient_not_their_telegram_id(self):
+        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13),
+                         recipient="60123456789", recipient_label="Mom (+60123456789)")
         service.add_once(U, "tg", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13))
         sent = []
 
@@ -172,27 +172,48 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.tg.mine()), 1)                               # the other reminder stayed on Telegram
         self.assertIn("tg", self.tg.mine()[0])
 
-    async def test_a_number_removed_after_the_reminder_was_made_fails_visibly(self):
-        users.set_whatsapp_number(U, "60123456789")
-        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
-        users.set_whatsapp_number(U, None)
+    async def test_a_confirmed_reminder_keeps_its_recipient_whatever_happens_to_contacts_or_the_old_number(self):
+        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13),
+                         recipient="60111111111")
+        contacts.add(U, "Mom", "60111111111")
+        contacts.remove(U, "Mom")                                              # deleted after the reminder was saved
+        contacts.add(U, "Mom", "60222222222")                                  # and the name now points elsewhere
+        users.set_whatsapp_number(U, "60333333333")                            # the old per-user number is not used either
         sent = []
 
         async def whatsapp_sender(recipient, text):
-            if not recipient:
-                raise RuntimeError("no WhatsApp number is set for this user")
             sent.append(recipient)
         self.senders["whatsapp"] = whatsapp_sender
-        r = await self.tick(T(2026, 11, 22, 14, 0, 30))
-        self.assertEqual((r.sent, r.retrying), (0, 1))                         # retried, then reported to the admin
-        self.assertIn("no WhatsApp number", deliveries()[0][2])
+        await self.tick(T(2026, 11, 22, 14, 0, 30))
+        self.assertEqual(sent, ["60111111111"])                                # what the user saw when pressing Save
 
-    def test_a_whatsapp_reminder_cannot_be_created_without_a_number(self):
-        with self.assertRaisesRegex(ValueError, "setwhatsapp"):
-            service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
-        with self.assertRaisesRegex(ValueError, "setwhatsapp"):
+    async def test_a_reminder_can_be_sent_to_a_group(self):
+        group = "120363012345678901@g.us"
+        service.add_weekly(U, "stand-up", [6], time(9, 0), channel="whatsapp", now=T(2026, 11, 21, 13),
+                           recipient=group, recipient_label="Team (group)")
+        sent = []
+
+        async def whatsapp_sender(recipient, text):
+            sent.append(recipient)
+        self.senders["whatsapp"] = whatsapp_sender
+        await self.tick(T(2026, 11, 22, 9, 0, 30))                             # 2026-11-22 is a Sunday
+        self.assertEqual(sent, [group])
+        [rule] = service.list_for(U)
+        self.assertEqual((rule["recipient"], rule["recipient_label"]), (group, "Team (group)"))
+
+    def test_a_whatsapp_reminder_cannot_be_created_without_a_valid_recipient(self):
+        for bad in (None, "", "abc", "12345", "+60123456789", "60123456789@c.us", "abc@g.us"):
+            with self.assertRaisesRegex(ValueError, "recipient", msg=repr(bad)):
+                service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13),
+                                 recipient=bad)
+        with self.assertRaisesRegex(ValueError, "recipient"):
             service.add_weekly(U, "wa", [0], time(9, 0), channel="whatsapp", now=T(2026, 11, 22, 13))
         self.assertEqual(service.list_for(U), [])
+
+    def test_a_telegram_reminder_never_stores_a_recipient(self):
+        service.add_once(U, "tg", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13), recipient="60123456789")
+        [rule] = service.list_for(U)
+        self.assertEqual((rule["recipient"], rule["recipient_label"]), (None, None))
 
     async def test_a_rule_edited_after_scheduling_is_rescheduled(self):
         service.add_once(U, "moved", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13))
