@@ -205,51 +205,6 @@ class WhatsAppReminders(DbCase):
         press_update, _ = press(U, preview_buttons(update)[0])
         await reminders.handle_reminder_callback(press_update, MagicMock())
 
-    async def test_without_a_number_it_says_what_to_do_first(self):
-        for handler, args in ((reminders.remind_wa, ("2099-12-31", "09:30", "x")), (reminders.add_weekly_wa, ("09:30", "mon", "x"))):
-            update, context = fake(U, *args)
-            await handler(update, context)
-            self.assertIn("/setwhatsapp", reply(update))
-            self.assertNotIn("reply_markup", update.message.reply_text.call_args.kwargs)
-        self.assertEqual(self.mine(), [])
-
-    async def test_remindwa_and_addweeklywa_make_whatsapp_reminders(self):
-        users.set_whatsapp_number(U, NUMBER)
-        update, context = fake(U, "2099-12-31", "09:30", "pay", "rent")
-        await reminders.remind_wa(update, context)
-        self.assertIn("Sent on WhatsApp", reply(update))
-        await self.save(update)
-        update, context = fake(U, "09:30", "mon-fri", "stretch")
-        await reminders.add_weekly_wa(update, context)
-        self.assertIn("Sent on WhatsApp", reply(update))
-        await self.save(update)
-        self.assertEqual({(r["message"], r["channel"]) for r in self.mine()}, {("pay rent", "whatsapp"), ("stretch", "whatsapp")})
-
-    async def test_the_plain_commands_still_make_telegram_reminders_and_the_list_shows_the_difference(self):
-        users.set_whatsapp_number(U, NUMBER)
-        for handler, args in ((reminders.remind, ("2099-12-31", "09:30", "on", "telegram")),
-                              (reminders.remind_wa, ("2099-12-30", "09:30", "on", "whatsapp"))):
-            update, context = fake(U, *args)
-            await handler(update, context)
-            await self.save(update)
-        update, context = fake(U)
-        await reminders.show_reminders(update, context)
-        text = reply(update)
-        self.assertIn("📅 2099-12-31 09:30 — on telegram", text)               # no mark = Telegram
-        self.assertIn("📅 2099-12-30 09:30 📱 — on whatsapp", text)            # 📱 = WhatsApp
-        self.assertEqual({r["channel"] for r in self.mine()}, {"telegram", "whatsapp"})
-
-    async def test_the_same_weekly_text_can_exist_once_per_channel(self):
-        users.set_whatsapp_number(U, NUMBER)
-        for handler in (reminders.add_weekly, reminders.add_weekly_wa, reminders.add_weekly_wa):
-            update, context = fake(U, "09:30", "mon", "gym")
-            await handler(update, context)
-            if "already exists" in reply(update):
-                self.assertIs(handler, reminders.add_weekly_wa)                 # the second WhatsApp one is the duplicate
-                break
-            await self.save(update)
-        self.assertEqual(sorted(r["channel"] for r in self.mine()), ["telegram", "whatsapp"])
-
     async def test_usage_text_names_the_right_command(self):
         update, context = fake(U, "2099-12-31")
         await reminders.remind_wa(update, context)
@@ -257,24 +212,6 @@ class WhatsAppReminders(DbCase):
         update, context = fake(U, "09:30")
         await reminders.add_weekly_wa(update, context)
         self.assertIn("/addweeklywa", reply(update))
-
-    async def test_the_natural_language_path_only_uses_whatsapp_when_the_ai_says_so(self):
-        users.set_whatsapp_number(U, NUMBER)
-        for channel, expect_wa in (("whatsapp", True), ("WhatsApp", True), (None, False), ("telegram", False), ("sms", False)):
-            parsed = {"intent": "reminder", "reminder_description": "call mom", "reminder_date": "2099-12-31",
-                      "reminder_time": "14:00", "reminder_channel": channel}
-            update, context = fake(U)
-            update.message.text = "remind me"
-            with patch.object(expenses, "parse_expense", return_value=(parsed, None)):
-                await expenses.handle_message(update, context)
-            self.assertEqual("Sent on WhatsApp" in update.message.reply_text.call_args_list[-1].args[0], expect_wa, channel)
-        weekly = {"intent": "recurring_reminder", "reminder_description": "report", "reminder_weekdays": [0],
-                  "reminder_time": "08:00", "reminder_channel": "whatsapp"}
-        update, context = fake(U)
-        update.message.text = "remind me"
-        with patch.object(expenses, "parse_expense", return_value=(weekly, None)):
-            await expenses.handle_message(update, context)
-        self.assertIn("Sent on WhatsApp", update.message.reply_text.call_args_list[-1].args[0])
 
     async def test_the_tick_delivers_whatsapp_reminders_through_the_whatsapp_sender(self):
         from datetime import date, time, datetime

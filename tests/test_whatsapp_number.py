@@ -74,5 +74,7 @@ class Prompt(unittest.TestCase):
     def test_the_prompt_still_formats_and_knows_about_the_channel(self):
         text = get_prompt()                                                # a stray { } would raise here and break EVERY message
         self.assertIn('"reminder_channel"', text)
+        self.assertIn('"reminder_recipient"', text)
+        self.assertIn("提醒Mom", text)
         self.assertIn("whatsapp", text)
         self.assertNotIn("{today}", text)

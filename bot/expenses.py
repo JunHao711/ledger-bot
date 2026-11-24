@@ -12,7 +12,7 @@ from bot.formatting import (
     fmt_field, format_monthly_summary, date_label
 )
 from bot.guide import GUIDE_MENU_TEXT, GUIDE_TOPICS, guide_menu_keyboard, back_to_menu_keyboard
-from bot.reminders import propose_once, propose_weekly
+from bot.reminders import propose_once, propose_weekly, recipient_for
 from config import ADMIN_TELEGRAM_ID
 from core import expense_store as store
 from core import llm
@@ -59,13 +59,22 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # ── REMINDER ──
-    # only an explicit "whatsapp" from the AI makes a WhatsApp reminder; anything else stays on Telegram
-    channel = "whatsapp" if str(parsed.get("reminder_channel") or "").strip().lower() == "whatsapp" else "telegram"
+    # WhatsApp only when the AI says so explicitly, or names SOMEONE to remind (Telegram cannot reach them). The AI gives a
+    # NAME as the user wrote it; only a saved contact is accepted (never a number), and the preview shows who gets it.
+    if intent in ("reminder", "recurring_reminder"):
+        who = str(parsed.get("reminder_recipient") or "").strip()
+        channel = "whatsapp" if who or str(parsed.get("reminder_channel") or "").strip().lower() == "whatsapp" else "telegram"
+        recipient = None
+        if channel == "whatsapp":
+            recipient, error = await recipient_for(telegram_id, who, allow_number=False)
+            if error:
+                await update.message.reply_text(error)
+                return
 
     if intent == "reminder":
         await propose_once(
             update.message, telegram_id, parsed.get("reminder_description"), parsed.get("reminder_date"),
-            parsed.get("reminder_time"), parsed.get("reminder_lead_days"), channel=channel
+            parsed.get("reminder_time"), parsed.get("reminder_lead_days"), channel=channel, recipient=recipient
         )
         return
 
@@ -73,7 +82,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if intent == "recurring_reminder":
         await propose_weekly(
             update.message, telegram_id, parsed.get("reminder_description"),
-            parsed.get("reminder_weekdays"), parsed.get("reminder_time"), channel=channel
+            parsed.get("reminder_weekdays"), parsed.get("reminder_time"), channel=channel, recipient=recipient
         )
         return
 

@@ -80,7 +80,8 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   "reminder_weekdays": array of ints (0=Mon..6=Sun) or null,
   "reminder_time": "HH:MM" (24h, MYT) or null,
   "reminder_lead_days": array of ints or null,
-  "reminder_channel": "whatsapp" or null
+  "reminder_channel": "whatsapp" or null,
+  "reminder_recipient": "string" or null
 }}
 
 ── INTENT RULES ─────────────────────────────────────────
@@ -115,6 +116,12 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   reminder_channel (only for "reminder" and "recurring_reminder"): "whatsapp" ONLY when the user explicitly asks to be
                     reminded ON WhatsApp ("WhatsApp提醒我...", "remind me on WhatsApp ...", "用whatsapp提醒我...").
                     In every other case null (the reminder then goes to Telegram). For every other intent null.
+  reminder_recipient (only for "reminder" and "recurring_reminder"): when the user asks to remind SOMEONE ELSE or a GROUP
+                    ("提醒Mom明天下午2点开会", "remind Dad on WhatsApp to call the bank", "每周一早上8点提醒家人群交报告"),
+                    the name EXACTLY as the user wrote it ("Mom", "Dad", "家人群"). Copy a phone number the same way if the
+                    user wrote one instead of a name. It is only the recipient: reminder_description is still just the thing
+                    to do. When the reminder is for the user themself ("remind me ..."), null.
+                    Also set reminder_channel to "whatsapp" whenever reminder_recipient is set. For every other intent null.
 
 ── DATE RULES ───────────────────────────────────────────
 - today = {today}
@@ -245,6 +252,12 @@ Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{curren
 
 Input: "用WhatsApp提醒我明天下午2点打电话给妈妈"
 Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"打电话给妈妈","reminder_date":"{tomorrow}","reminder_time":"14:00","reminder_lead_days":null,"reminder_channel":"whatsapp"}}
+
+Input: "提醒Mom明天下午2点去看医生"
+Output: {{"intent":"reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"去看医生","reminder_date":"{tomorrow}","reminder_time":"14:00","reminder_lead_days":null,"reminder_channel":"whatsapp","reminder_recipient":"Mom"}}
+
+Input: "每周一早上8点提醒家人群交报告"
+Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交报告","reminder_date":null,"reminder_weekdays":[0],"reminder_time":"08:00","reminder_channel":"whatsapp","reminder_recipient":"家人群"}}
 
 Input: "remind me on WhatsApp every Monday at 8am to submit the report"
 Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"submit the report","reminder_date":null,"reminder_weekdays":[0],"reminder_time":"08:00","reminder_channel":"whatsapp"}}

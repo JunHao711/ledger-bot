@@ -15,6 +15,9 @@ NAME_HELP = ("A name is one word (no spaces), up to 30 characters, and is not ju
              "名字要一个词（不能有空格），最多 30 个字，不能只是数字。")
 
 
+ME = "me"         # the contact a WhatsApp reminder goes to when it names nobody ("remind ME on WhatsApp")
+
+
 @dataclass(frozen=True)
 class Recipient:
     target: str       # digits, or a group id ending in @g.us
@@ -92,13 +95,17 @@ def remove(telegram_id: int, name: str) -> bool:
         conn.close()
 
 
-def resolve(telegram_id: int, text: str) -> Recipient:
-    """What the user typed -> who to send to. A saved name wins; otherwise it must be a phone number.
+def resolve(telegram_id: int, text: str, allow_number: bool = True) -> Recipient:
+    """What the user typed -> who to send to. A saved name wins; otherwise it must be a phone number (unless
+    allow_number is False: the natural-language path only ever accepts SAVED names, never a number the AI read out).
     Raises ValueError with a message for the user when it is neither."""
     text = (text or "").strip()
     contact = find(telegram_id, text)
     if contact:
         return Recipient(contact["target"], label_for(contact["name"], contact["kind"], contact["target"]), contact["name"])
+    if not allow_number:
+        raise ValueError(f"There is no contact called {text}. Save one with /addcontact <name> <number>.\n"
+                         f"没有叫 {text} 的联系人。请先 /addcontact <名字> <号码>。")
     try:
         number = whatsapp.normalize_number(text)
     except ValueError:
