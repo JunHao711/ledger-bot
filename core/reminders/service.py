@@ -102,6 +102,18 @@ def ensure_default_lunar(telegram_id: int, now: datetime = None):
     return add_lunar(telegram_id, DEFAULT_LUNAR_MESSAGE, [1, 15], time(9, 0), lead_days=(3, 1), now=now)  # stored as [1, 3]
 
 
+def whatsapp_in_use() -> bool:
+    """Does anything depend on WhatsApp: a saved contact, or a WhatsApp reminder that can still fire?"""
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT EXISTS (SELECT 1 FROM contacts) OR EXISTS (SELECT 1 FROM reminder_rules "
+                    "WHERE channel = 'whatsapp' AND enabled AND finished_at IS NULL)")
+        return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
 def has_used(telegram_id: int, recipient: str) -> bool:
     """Has the user ever made a reminder (even a finished one) for this number / group? Used to warn on the FIRST one."""
     conn = get_conn()

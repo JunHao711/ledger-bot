@@ -9,7 +9,7 @@ import logging
 import re
 import time as time_module
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -438,6 +438,9 @@ async def del_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ── the one-minute tick ──────────────────────────────────────────────────────
 
+_cap_alert = {"at": None}      # when the admin was last told that the hourly WhatsApp cap held messages back
+
+
 async def reminder_tick(context: ContextTypes.DEFAULT_TYPE, now: datetime = None):
     """Run by the job queue every 60 seconds: send whatever is due, retry what failed, and tell the admin about
     deliveries that were given up on. `now` can be passed in by tests."""
@@ -449,6 +452,19 @@ async def reminder_tick(context: ContextTypes.DEFAULT_TYPE, now: datetime = None
     except Exception:
         logger.error("Reminder tick failed", exc_info=True)
         return
+    now = now or _now()
+    if result.deferred and (_cap_alert["at"] is None or now - _cap_alert["at"] >= timedelta(hours=1)):
+        _cap_alert["at"] = now
+        try:
+            cap = engine.HOURLY_CAP["whatsapp"]
+            await context.bot.send_message(
+                chat_id=ADMIN_TELEGRAM_ID,
+                text=(f"⚠️ WhatsApp safety limit: {cap} messages in the last hour, so {result.deferred} reminder(s) are waiting "
+                      f"and will go out as the hour passes. If you did not expect this many, something may be wrong.\n"
+                      f"WhatsApp 安全上限：过去一小时已发 {cap} 条，还有 {result.deferred} 条在排队，会陆续发出。"
+                      f"如果这不是你预期的数量，可能有问题。"))
+        except Exception:
+            logger.error("Could not tell the admin about the WhatsApp cap", exc_info=True)
     for failed in result.failed:
         try:
             await context.bot.send_message(

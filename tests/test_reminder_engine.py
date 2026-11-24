@@ -1,6 +1,7 @@
 """The reminder engine (core.reminders.engine) against the LOCAL test database, with a fake clock and fake senders.
 Nothing is sent anywhere: the "Telegram" is a Python object that records what it was asked to send."""
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime, time
 
 from core import contacts, users
@@ -178,7 +179,6 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         contacts.add(U, "Mom", "60111111111")
         contacts.remove(U, "Mom")                                              # deleted after the reminder was saved
         contacts.add(U, "Mom", "60222222222")                                  # and the name now points elsewhere
-        users.set_whatsapp_number(U, "60333333333")                            # the old per-user number is not used either
         sent = []
 
         async def whatsapp_sender(recipient, text):
@@ -214,6 +214,50 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         service.add_once(U, "tg", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13), recipient="60123456789")
         [rule] = service.list_for(U)
         self.assertEqual((rule["recipient"], rule["recipient_label"]), (None, None))
+
+    async def test_the_hourly_cap_holds_the_rest_back_without_failing_them_and_releases_them_later(self):
+        for n in range(3):
+            service.add_once(U, f"wa{n}", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13),
+                             recipient="60123456789")
+        sent = []
+
+        async def whatsapp_sender(recipient, text):
+            sent.append(text)
+        self.senders["whatsapp"] = whatsapp_sender
+        with patch.dict(engine.HOURLY_CAP, {"whatsapp": 2}):
+            r = await self.tick(T(2026, 11, 22, 14, 0, 30))
+            self.assertEqual((r.sent, r.deferred, r.retrying, r.failed), (2, 1, 0, []))
+            self.assertEqual(sorted(d[:2] for d in deliveries()), [("pending", 0), ("sent", 1), ("sent", 1)])   # no attempt used up
+            r = await self.tick(T(2026, 11, 22, 14, 6))                         # later, but still inside the hour
+            self.assertEqual((r.sent, r.deferred), (0, 1))
+            self.assertEqual(len(sent), 2)
+            r = await self.tick(T(2026, 11, 22, 15, 1))                         # the hour has moved on
+            self.assertEqual((r.sent, r.deferred), (1, 0))
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(sorted(d[:2] for d in deliveries()), [("sent", 1)] * 3)
+
+    async def test_the_cap_is_per_channel_and_the_default_is_30_for_whatsapp(self):
+        self.assertEqual(engine.HOURLY_CAP, {"whatsapp": 30})
+        service.add_once(U, "wa", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13),
+                         recipient="60123456789")
+        for n in range(3):
+            service.add_once(U, f"tg{n}", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13))
+        self.senders["whatsapp"] = FakeTelegram()
+        with patch.dict(engine.HOURLY_CAP, {"whatsapp": 0}):                    # nothing may go out on WhatsApp...
+            r = await self.tick(T(2026, 11, 22, 14, 0, 30))
+        self.assertEqual((r.sent, r.deferred), (3, 1))                          # ...but Telegram is not affected
+        self.assertEqual(len(self.tg.mine()), 3)
+
+    async def test_a_failure_does_not_count_towards_the_cap(self):
+        for n in range(2):
+            service.add_once(U, f"wa{n}", date(2026, 11, 22), time(14, 0), channel="whatsapp", now=T(2026, 11, 22, 13),
+                             recipient="60123456789")
+        wa = FakeTelegram()
+        wa.down = True
+        self.senders["whatsapp"] = wa
+        with patch.dict(engine.HOURLY_CAP, {"whatsapp": 1}):
+            r = await self.tick(T(2026, 11, 22, 14, 0, 30))
+        self.assertEqual((r.sent, r.retrying, r.deferred), (0, 2, 0))           # both were tried: nothing had gone out yet
 
     async def test_a_rule_edited_after_scheduling_is_rescheduled(self):
         service.add_once(U, "moved", date(2026, 11, 22), time(14, 0), now=T(2026, 11, 22, 13))

@@ -3,12 +3,10 @@ import unittest
 
 import psycopg2
 
-from core import users
-from core.database import db_cursor, init_db, run_migrations
+from core.database import run_migrations
 from core.llm import get_prompt
 from tests.test_migrations import MigrationTestCase, one
 
-U = -72
 
 
 class WhatsAppNumberColumn(MigrationTestCase):
@@ -38,36 +36,6 @@ class WhatsAppNumberColumn(MigrationTestCase):
 
     def test_existing_data_is_untouched_by_the_new_column(self):
         self.assertEqual(one(self.conn, "SELECT full_name FROM users WHERE telegram_id = 1"), "A")
-
-
-class UserFunctions(unittest.TestCase):
-    def setUp(self):
-        init_db()
-        self.wipe()
-        users.add_pending_user(U, "w", "W")
-        self.addCleanup(self.wipe)
-
-    @staticmethod
-    def wipe():
-        with db_cursor(commit=True) as cur:
-            cur.execute("DELETE FROM users WHERE telegram_id = %s", (U,))
-
-    def test_set_get_and_clear(self):
-        self.assertIsNone(users.get_whatsapp_number(U))
-        users.set_whatsapp_number(U, "60123456789")
-        self.assertEqual(users.get_whatsapp_number(U), "60123456789")
-        users.set_whatsapp_number(U, None)
-        self.assertIsNone(users.get_whatsapp_number(U))
-        self.assertIsNone(users.get_whatsapp_number(-999))                 # unknown user: no number, no error
-
-    def test_anybody_using_whatsapp(self):
-        users.set_whatsapp_number(U, "60123456789")
-        self.assertTrue(users.any_whatsapp_number())
-        users.set_whatsapp_number(U, None)
-        with db_cursor() as cur:
-            cur.execute("SELECT count(*) FROM users WHERE whatsapp_number IS NOT NULL")
-            others = cur.fetchone()[0]
-        self.assertEqual(users.any_whatsapp_number(), others > 0)       # only other users can keep it True
 
 
 class Prompt(unittest.TestCase):

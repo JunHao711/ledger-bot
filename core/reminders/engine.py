@@ -21,6 +21,10 @@ BACKOFF_MINUTES = (1, 2, 5, 15)   # wait before attempt 2, 3, 4, 5
 TOO_LATE = timedelta(hours=24)    # a fire older than this (the bot was down for long) is skipped instead of sent
 LEASE = timedelta(minutes=5)      # a claimed delivery is not claimed again for this long (covers a crash mid-send)
 MAX_ROUNDS = 50
+# A safety net, not a limit anybody should meet: if a bug ever queued a flood of messages, at most this many go out per
+# rolling hour on the channel; the rest wait (no attempt is used up) and go out as the hour moves on.
+HOURLY_CAP = {"whatsapp": 30}
+CAP_WAIT = timedelta(minutes=5)
 
 RULE_COLUMNS = ("id, telegram_id, kind, message, channel, recipient, time_of_day, once_date, weekdays, lunar_days, "
                 "lead_days, next_fire_at, last_fired_at, created_at")
@@ -31,6 +35,7 @@ class TickResult:
     scheduled: int = 0                       # deliveries created this tick
     sent: int = 0
     retrying: int = 0                        # failed this time, will be tried again
+    deferred: int = 0                        # held back by the hourly cap (not a failure)
     failed: list = field(default_factory=list)   # gave up for good: dicts with id, channel, recipient, message, error
 
 
@@ -121,6 +126,27 @@ def mark_sent(delivery_id: int, now: datetime):
         conn.close()
 
 
+def sent_in_last_hour(channel: str, now: datetime) -> int:
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT count(*) FROM deliveries WHERE channel = %s AND status = 'sent' AND sent_at > %s",
+                    (channel, now - timedelta(hours=1)))
+        return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
+def defer(delivery_id: int, until: datetime):
+    """Hold a pending delivery back until `until` without counting an attempt."""
+    conn = get_conn()
+    try:
+        conn.cursor().execute("UPDATE deliveries SET next_attempt_at = %s WHERE id = %s", (until, delivery_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def mark_failed(delivery_id: int, error: str, now: datetime) -> str:
     """Record a failed attempt. Returns 'pending' (will be retried) or 'failed' (gave up)."""
     conn = get_conn()
@@ -145,7 +171,16 @@ async def run_tick(now: datetime, senders: dict) -> TickResult:
     {"telegram": send_telegram}. Safe to call every minute; does nothing when nothing is due."""
     result = TickResult()
     result.scheduled = await asyncio.to_thread(schedule_due, now)
+    sent_this_hour = {}                                    # channel -> how many went out in the last hour (counted once per tick)
     for d in await asyncio.to_thread(claim_deliveries, now):
+        cap = HOURLY_CAP.get(d["channel"])
+        if cap is not None:
+            if d["channel"] not in sent_this_hour:
+                sent_this_hour[d["channel"]] = await asyncio.to_thread(sent_in_last_hour, d["channel"], now)
+            if sent_this_hour[d["channel"]] >= cap:
+                await asyncio.to_thread(defer, d["id"], now + CAP_WAIT)
+                result.deferred += 1
+                continue
         try:
             sender = senders.get(d["channel"])
             if sender is None:
@@ -160,4 +195,6 @@ async def run_tick(now: datetime, senders: dict) -> TickResult:
         else:
             await asyncio.to_thread(mark_sent, d["id"], now)
             result.sent += 1
+            if d["channel"] in sent_this_hour:
+                sent_this_hour[d["channel"]] += 1
     return result

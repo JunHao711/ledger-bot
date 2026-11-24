@@ -239,6 +239,32 @@ class NaturalLanguage(Base):
             self.assertTrue(self.has_preview(update))
 
 
+class InUse(Base):
+    def test_whatsapp_is_in_use_while_a_contact_or_a_live_whatsapp_reminder_exists(self):
+        self.assertTrue(service.whatsapp_in_use())                               # Base saved two contacts
+        contacts.remove(ADMIN, "Mom")
+        contacts.remove(ADMIN, "家人群")
+        with db_cursor() as cur:
+            cur.execute("SELECT (SELECT count(*) FROM contacts) + (SELECT count(*) FROM reminder_rules "
+                        "WHERE channel = 'whatsapp' AND enabled AND finished_at IS NULL)")
+            others = cur.fetchone()[0]
+        if others:
+            self.skipTest("the local test database holds WhatsApp data of other tests")
+        self.assertFalse(service.whatsapp_in_use())
+        service.add_once(ADMIN, "x", date(2099, 1, 1), time(9, 0), channel="whatsapp", recipient=MOM)
+        self.assertTrue(service.whatsapp_in_use())
+        with db_cursor(commit=True) as cur:
+            cur.execute("UPDATE reminder_rules SET enabled = false WHERE telegram_id = %s", (ADMIN,))
+        self.assertFalse(service.whatsapp_in_use())                              # switched off: nothing depends on it
+        with db_cursor(commit=True) as cur:
+            cur.execute("UPDATE reminder_rules SET enabled = true, finished_at = now() WHERE telegram_id = %s", (ADMIN,))
+        self.assertFalse(service.whatsapp_in_use())                              # a finished one-off: nothing depends on it
+        service.add_weekly(ADMIN, "y", [0], time(9, 0), channel="telegram")
+        self.assertFalse(service.whatsapp_in_use())                              # Telegram reminders do not count
+        contacts.add(ADMIN, "Mom", MOM)
+        self.assertTrue(service.whatsapp_in_use())
+
+
 class FirstTime(Base):
     def test_has_used_counts_any_reminder_even_a_finished_one(self):
         self.assertFalse(service.has_used(ADMIN, MOM))

@@ -157,10 +157,15 @@ def _typing_pause(text: str) -> float:
     return min(1.0 + len(text) / 40, 4.0) + random.uniform(0.0, 1.0)
 
 
-def send_text(number: str, text: str):
-    """Send a WhatsApp text to a phone number (digits only). Shows 'typing...' first, as WAHA recommends against bans;
-    that part is best effort: if it fails the message is still sent."""
-    chat_id = f"{number}@c.us"
+def chat_id_for(recipient: str) -> str:
+    """A group id (1203...@g.us) is already a chat id; a phone number (digits) becomes 60123456789@c.us."""
+    return recipient if recipient.endswith("@g.us") else f"{recipient}@c.us"
+
+
+def send_text(recipient: str, text: str):
+    """Send a WhatsApp text to a phone number (digits only) or a group id. Shows 'typing...' first, as WAHA recommends
+    against bans; that part is best effort: if it fails the message is still sent."""
+    chat_id = chat_id_for(recipient)
     try:
         _call("POST", "/api/startTyping", {"session": SESSION, "chatId": chat_id})
         time.sleep(_typing_pause(text))
@@ -180,10 +185,11 @@ _last_send = 0.0
 
 
 async def send_throttled(number: str, text: str):
-    """What the reminder engine calls to deliver on WhatsApp: keeps a minimum gap between sends, then send_text."""
+    """What the reminder engine calls to deliver on WhatsApp: keeps a minimum gap between sends, then send_text.
+    `number` is a phone number or a group id (the engine calls every sender with (recipient, text))."""
     global _last_send
     if not number:
-        raise WhatsAppError("no WhatsApp number is set for this user (use /setwhatsapp)")
+        raise WhatsAppError("this reminder has no recipient")
     wait = MIN_GAP - (time.monotonic() - _last_send)
     if wait > 0:
         await asyncio.sleep(wait)

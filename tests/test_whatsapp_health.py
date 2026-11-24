@@ -23,7 +23,7 @@ class Health(unittest.IsolatedAsyncioTestCase):
         self.context.bot.send_message = AsyncMock()
         self.ensure = MagicMock(return_value=st("STARTING"))
         for patcher in (patch.object(bot_wa.whatsapp, "configured", return_value=True),
-                        patch.object(bot_wa.users, "any_whatsapp_number", return_value=True),
+                        patch.object(bot_wa.service, "whatsapp_in_use", return_value=True),
                         patch.object(bot_wa.whatsapp, "ensure_started", self.ensure)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -37,7 +37,7 @@ class Health(unittest.IsolatedAsyncioTestCase):
 
     async def test_it_is_silent_while_everything_is_fine_or_nobody_uses_whatsapp(self):
         self.assertEqual(await self.check(*[st("WORKING", NUMBER)] * 5), [])
-        with patch.object(bot_wa.users, "any_whatsapp_number", return_value=False), \
+        with patch.object(bot_wa.service, "whatsapp_in_use", return_value=False), \
              patch.object(bot_wa.whatsapp, "status") as status:
             await bot_wa.whatsapp_health(self.context)
         status.assert_not_called()

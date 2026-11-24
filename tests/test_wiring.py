@@ -14,7 +14,7 @@ TEST_USER = -3
 EXPECTED_COMMANDS = [
     "start", "users", "approve", "reject", "guide", "status", "addrecurring", "listrecurring",
     "delrecurring", "setrecurringtime", "model", "undo", "remind", "listreminders", "reminders", "delreminder",
-    "addweekly", "listweekly", "delweekly", "linkwhatsapp", "setwhatsapp", "remindwa", "addweeklywa",
+    "addweekly", "listweekly", "delweekly", "linkwhatsapp", "remindwa", "addweeklywa",
     "addcontact", "contacts", "delcontact", "groups", "addgroup",
 ]
 
@@ -41,14 +41,14 @@ class Wiring(unittest.TestCase):
         self.assertEqual(commands, EXPECTED_COMMANDS)
         self.assertEqual(sum(isinstance(h, MessageHandler) for h in handlers), 1)
         buttons = [h for h in handlers if isinstance(h, CallbackQueryHandler)]
-        self.assertEqual(len(buttons), 5)
+        self.assertEqual(len(buttons), 4)
         for data in ("rem_save:ab12", "rem_cancel:ab12", "rem_del:ab12", "rem_nodel:ab12"):
             self.assertTrue(buttons[0].pattern.match(data), data)               # the reminder buttons come first...
         self.assertFalse(buttons[0].pattern.match("save_confirm"))              # ...and leave every other button alone
-        self.assertTrue(buttons[1].pattern.match("wa_save:ab12") and buttons[1].pattern.match("wa_cancel:ab12"))
-        self.assertTrue(buttons[2].pattern.match("cont_del:ab12") and buttons[2].pattern.match("cont_keep:ab12"))
-        self.assertTrue(buttons[3].pattern.match("usr_del:ab12") and buttons[3].pattern.match("usr_keep:ab12"))
-        self.assertIsNone(buttons[4].pattern)                                   # then the general button handler
+        self.assertTrue(buttons[1].pattern.match("cont_del:ab12") and buttons[1].pattern.match("cont_keep:ab12"))
+        self.assertTrue(buttons[2].pattern.match("usr_del:ab12") and buttons[2].pattern.match("usr_keep:ab12"))
+        self.assertFalse(buttons[1].pattern.match("wa_save:ab12"))                  # /setwhatsapp and its buttons are gone
+        self.assertIsNone(buttons[3].pattern)                                   # then the general button handler
 
     def test_errors_in_handlers_are_handled_in_one_place(self):
         self.assertEqual(len(self.app.error_handlers), 1)

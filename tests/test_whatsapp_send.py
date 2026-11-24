@@ -1,5 +1,4 @@
-"""Sending on WhatsApp: number handling, the WAHA client (fake server), /setwhatsapp, /remindwa and /addweeklywa, the
-natural-language path, and the reminder tick. No real WhatsApp, no real Telegram. Numbers here are made up."""
+"""Sending on WhatsApp: number handling, the WAHA client (fake server), the throttle, and the reminder tick. No real WhatsApp, no real Telegram. Numbers here are made up."""
 import asyncio
 import threading
 import unittest
@@ -65,6 +64,13 @@ class WahaSending(unittest.TestCase):
             ("/api/sendText", {"session": "default", "chatId": chat, "text": "pay rent"})])
         self.assertTrue(1.0 <= self.sleeps[0] <= 5.0)                  # never instant, never a long wait
 
+    def test_a_group_is_sent_to_by_its_own_id_not_as_a_phone_number(self):
+        group = "120363012345678901@g.us"
+        whatsapp.send_text(group, "dinner at 7")
+        self.assertEqual({body["chatId"] for _, body in self.posts()}, {group})               # never 1203...@g.us@c.us
+        self.assertEqual(self.posts()[-1], ("/api/sendText", {"session": "default", "chatId": group, "text": "dinner at 7"}))
+        self.assertEqual(whatsapp.chat_id_for(NUMBER), f"{NUMBER}@c.us")
+
     def test_the_typing_indicator_is_optional(self):
         FakeWaha.typing_broken = True
         whatsapp.send_text(NUMBER, "pay rent")
@@ -103,7 +109,7 @@ class Throttle(unittest.IsolatedAsyncioTestCase):
             await whatsapp.send_throttled(NUMBER, "three")     # long after: no wait
         self.assertEqual([c.args for c in send.call_args_list], [(NUMBER, "one"), (NUMBER, "two"), (NUMBER, "three")])
         self.assertEqual([round(c.args[0], 1) for c in fake_asyncio.sleep.call_args_list], [4.0])
-        with self.assertRaisesRegex(whatsapp.WhatsAppError, "no WhatsApp number"):
+        with self.assertRaisesRegex(whatsapp.WhatsAppError, "no recipient"):
             await whatsapp.send_throttled("", "x")
 
 
@@ -127,84 +133,7 @@ class DbCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(wipe)
 
 
-class SetWhatsApp(DbCase):
-    def setUp(self):
-        super().setUp()
-        for patcher in (patch.object(bot_wa.whatsapp, "configured", return_value=True),
-                        patch.object(bot_wa.whatsapp, "status", return_value=state("WORKING", SENDER)),
-                        patch.object(bot_wa.whatsapp, "check_number", return_value=True)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.send = patch.object(bot_wa.whatsapp, "send_throttled", new=AsyncMock()).start()
-        self.addCleanup(patch.stopall)
-
-    async def command(self, *args, user=ADMIN):
-        update, context = fake(user, *args)
-        await bot_wa.set_whatsapp(update, context)
-        return update
-
-    async def press(self, update, index, user=ADMIN):
-        press_update, query = press(user, preview_buttons(update)[index])
-        await bot_wa.handle_whatsapp_callback(press_update, MagicMock())
-        return query
-
-    async def test_the_preview_explains_what_to_do_and_saves_nothing_yet(self):
-        update = await self.command("+60", "12-345", "6789")
-        text = reply(update)
-        self.assertIn(f"+{NUMBER}", text)
-        self.assertIn(f"+{SENDER}", text)
-        self.assertIn("contacts", text)
-        self.assertIn("hi", text)
-        self.assertIn("sends nothing", text)
-        self.assertIsNone(users.get_whatsapp_number(ADMIN))
-        self.send.assert_not_called()
-
-    async def test_save_remembers_the_number_and_sends_nothing(self):
-        update = await self.command(NUMBER)
-        query = await self.press(update, 0)
-        self.assertEqual(users.get_whatsapp_number(ADMIN), NUMBER)
-        self.assertIn(f"Saved +{NUMBER}", query.edit_message_text.call_args.args[0])
-        self.send.assert_not_called()                                           # no message to the user's phone
-
-    async def test_cancel_a_stranger_and_an_old_button(self):
-        update = await self.command(NUMBER)
-        query = await self.press(update, 0, user=U)                              # somebody else presses Save
-        self.assertTrue(query.answer.call_args.kwargs.get("show_alert"))
-        self.assertIsNone(users.get_whatsapp_number(ADMIN))
-        self.send.assert_not_called()
-        query = await self.press(update, 1)                                      # the admin cancels
-        self.assertIn("Cancelled", query.edit_message_text.call_args.args[0])
-        query = await self.press(update, 0)                                      # the same button again
-        self.assertIn("expired", query.edit_message_text.call_args.args[0])
-        self.assertIsNone(users.get_whatsapp_number(ADMIN))
-
-    async def test_bad_input_is_explained(self):
-        self.assertIn("Usage", reply(await self.command()))
-        self.assertIn("country code", reply(await self.command("abc")))
-        with patch.object(bot_wa.whatsapp, "check_number", return_value=False):
-            self.assertIn("is not on WhatsApp", reply(await self.command(NUMBER)))
-        with patch.object(bot_wa.whatsapp, "status", return_value=state("STOPPED")):
-            self.assertIn("/linkwhatsapp", reply(await self.command(NUMBER)))
-        with patch.object(bot_wa.whatsapp, "status", side_effect=whatsapp.WhatsAppError("cannot reach the WhatsApp gateway")):
-            self.assertIn("cannot reach", reply(await self.command(NUMBER)))
-        with patch.object(bot_wa.whatsapp, "configured", return_value=False):
-            self.assertEqual(reply(await self.command(NUMBER)), bot_wa.NOT_CONFIGURED)
-
-    async def test_only_the_admin_can_set_the_number_the_bot_will_message(self):
-        update, context = fake(U, NUMBER)
-        await bot_wa.set_whatsapp(update, context)
-        update.message.reply_text.assert_not_called()
-        self.assertIsNone(users.get_whatsapp_number(U))
-
-
 class WhatsAppReminders(DbCase):
-    def mine(self):
-        return [r for r in service.list_for(U) if r["kind"] != "lunar"]
-
-    async def save(self, update):
-        press_update, _ = press(U, preview_buttons(update)[0])
-        await reminders.handle_reminder_callback(press_update, MagicMock())
-
     async def test_usage_text_names_the_right_command(self):
         update, context = fake(U, "2099-12-31")
         await reminders.remind_wa(update, context)
@@ -216,7 +145,6 @@ class WhatsAppReminders(DbCase):
     async def test_the_tick_delivers_whatsapp_reminders_through_the_whatsapp_sender(self):
         from datetime import date, time, datetime
         from core.reminders.schedule import MYT
-        users.set_whatsapp_number(U, NUMBER)
         service.add_once(U, "wa now", date(2026, 11, 22), time(14, 0), channel="whatsapp",
                          now=datetime(2026, 11, 22, 13, tzinfo=MYT), recipient=NUMBER)
         _, context = fake(U)
@@ -226,3 +154,27 @@ class WhatsAppReminders(DbCase):
         self.assertEqual(send.await_args.args[0], NUMBER)
         self.assertIn("wa now", send.await_args.args[1])
         self.assertEqual([c for c in context.bot.send_message.call_args_list if "wa now" in str(c)], [])   # not on Telegram
+
+    async def test_the_admin_is_told_once_an_hour_when_the_safety_cap_holds_messages_back(self):
+        from datetime import datetime, timedelta
+        from core.reminders import engine
+        from core.reminders.schedule import MYT
+        held = engine.TickResult(deferred=3)
+        t0 = datetime(2026, 11, 22, 14, 0, tzinfo=MYT)
+        _, context = fake(U)
+        with patch.object(reminders.engine, "run_tick", AsyncMock(return_value=held)), \
+             patch.dict(reminders._cap_alert, {"at": None}):
+            await reminders.reminder_tick(context, now=t0)
+            await reminders.reminder_tick(context, now=t0 + timedelta(minutes=1))       # the next minute: no new message
+            await reminders.reminder_tick(context, now=t0 + timedelta(minutes=30))
+            self.assertEqual(context.bot.send_message.await_count, 1)
+            text = context.bot.send_message.call_args.kwargs["text"]
+            self.assertIn("safety limit", text)
+            self.assertIn("3 reminder(s)", text)
+            self.assertEqual(context.bot.send_message.call_args.kwargs["chat_id"], ADMIN)
+            await reminders.reminder_tick(context, now=t0 + timedelta(minutes=61))      # an hour later: again
+            self.assertEqual(context.bot.send_message.await_count, 2)
+            context.bot.send_message.reset_mock()
+            with patch.object(reminders.engine, "run_tick", AsyncMock(return_value=engine.TickResult())):
+                await reminders.reminder_tick(context, now=t0 + timedelta(hours=3))     # nothing held back: silence
+            context.bot.send_message.assert_not_called()
