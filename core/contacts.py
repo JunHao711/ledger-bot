@@ -27,7 +27,7 @@ def label_for(name, kind, target) -> str:
     return f"{name} ({shown})" if name else shown
 
 
-def _check_name(name: str) -> str:
+def check_name(name: str) -> str:
     name = (name or "").strip()
     if not name or len(name) > 30 or any(c.isspace() for c in name) or name.strip("0123456789+()-") == "":
         raise ValueError(NAME_HELP)
@@ -36,7 +36,7 @@ def _check_name(name: str) -> str:
 
 def add(telegram_id: int, name: str, target: str, kind: str = "person") -> None:
     """Save a contact. `target` is digits for a person (use whatsapp.normalize_number first), a group id for a group."""
-    name = _check_name(name)
+    name = check_name(name)
     conn = get_conn()
     try:
         cur = conn.cursor()

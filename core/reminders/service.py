@@ -102,6 +102,19 @@ def ensure_default_lunar(telegram_id: int, now: datetime = None):
     return add_lunar(telegram_id, DEFAULT_LUNAR_MESSAGE, [1, 15], time(9, 0), lead_days=(3, 1), now=now)  # stored as [1, 3]
 
 
+def count_for_recipient(telegram_id: int, recipient: str) -> int:
+    """How many of the user's reminders that can still fire will go to this number / group (shown before deleting a
+    contact: those reminders keep their own copy of the recipient and are not changed)."""
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT count(*) FROM reminder_rules WHERE telegram_id = %s AND recipient = %s "
+                    "AND enabled AND finished_at IS NULL", (telegram_id, recipient))
+        return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
 def list_for(telegram_id: int) -> list:
     """The user's reminders in a stable order (the numbering used by /delreminder)."""
     conn = get_conn()

@@ -24,11 +24,12 @@ class FakeWaha:
     registered = set()          # phone numbers that "exist on WhatsApp"
     typing_broken = False       # startTyping / stopTyping answer 500
     refuse = False              # sendText answers 400
+    groups = []                 # what GET /api/default/groups answers (a list, or a dict keyed by group id)
 
     @classmethod
     def reset(cls, state=None):
         cls.state, cls.qr_version, cls.requests = state, 0, []
-        cls.registered, cls.typing_broken, cls.refuse = set(), False, False
+        cls.registered, cls.typing_broken, cls.refuse, cls.groups = set(), False, False, []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -67,6 +68,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(422, b"{}")
             phone = parse_qs(urlparse(self.path).query)["phone"][0]
             return self._send(200, json.dumps({"numberExists": phone in FakeWaha.registered}).encode())
+        if method == "GET" and self.path == "/api/default/groups":
+            if FakeWaha.state != "WORKING":
+                return self._send(422, b"{}")
+            return self._send(200, json.dumps(FakeWaha.groups).encode())
         if method == "POST" and self.path in ("/api/startTyping", "/api/stopTyping"):
             return self._send(500 if FakeWaha.typing_broken else 201, b"{}")
         if method == "POST" and self.path == "/api/sendText":

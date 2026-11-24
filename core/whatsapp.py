@@ -129,6 +129,29 @@ def check_number(number: str) -> bool:
     return bool(_json(raw).get("numberExists"))
 
 
+def list_groups() -> list:
+    """The WhatsApp groups the linked number is in: [{"id": "1203...@g.us", "name": ..., "members": N}], by name.
+    (WAHA lists exactly the groups the linked number has joined, so a group must add the dedicated number first.)"""
+    code, raw = _call("GET", f"/api/{SESSION}/groups")
+    if code == 422:
+        raise WhatsAppError("WhatsApp is not connected right now. Run /linkwhatsapp first.")
+    if code != 200:
+        raise WhatsAppError(f"could not list the groups (HTTP {code})")
+    try:
+        data = json.loads(raw or b"[]")
+    except ValueError:
+        raise WhatsAppError("the gateway sent a group list we could not read") from None
+    items = data.values() if isinstance(data, dict) else data        # a list; some WAHA versions key it by group id
+    groups = []
+    for g in items:
+        gid = g.get("id")
+        gid = gid.get("_serialized") if isinstance(gid, dict) else gid
+        if isinstance(gid, str) and gid.endswith("@g.us"):
+            groups.append({"id": gid, "name": (g.get("subject") or g.get("name") or "(no name)").strip(),
+                           "members": len(g.get("participants") or [])})
+    return sorted(groups, key=lambda g: g["name"].lower())
+
+
 def _typing_pause(text: str) -> float:
     """How long a person would take to type this (1 to 4 s) plus a little randomness: we never answer instantly."""
     return min(1.0 + len(text) / 40, 4.0) + random.uniform(0.0, 1.0)

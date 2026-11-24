@@ -9,6 +9,7 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, Cal
 from bot.admin import start, list_users, approve, reject, handle_reject_callback, model_command, status
 from bot.expenses import handle_message, handle_callback, undo
 from bot.guide import guide
+from bot.contacts import add_contact, list_contacts, del_contact, handle_contact_callback, groups, add_group
 from bot.whatsapp import link_whatsapp, set_whatsapp, handle_whatsapp_callback, whatsapp_health, HEALTH_EVERY
 from bot.recurring import (
     add_recurring, list_recurring, del_recurring, set_recurring_time, schedule_recurring_job
@@ -46,6 +47,11 @@ COMMANDS = [
     ("setwhatsapp", set_whatsapp),
     ("remindwa", remind_wa),
     ("addweeklywa", add_weekly_wa),
+    ("addcontact", add_contact),
+    ("contacts", list_contacts),
+    ("delcontact", del_contact),
+    ("groups", groups),
+    ("addgroup", add_group),
 ]
 
 
@@ -66,6 +72,7 @@ def build_app():
     # buttons: the reminder Save/Cancel buttons first (callback data starts with rem_), then every other button
     app.add_handler(CallbackQueryHandler(handle_reminder_callback, pattern=r"^rem_(save|cancel|del|nodel):"))
     app.add_handler(CallbackQueryHandler(handle_whatsapp_callback, pattern=r"^wa_(save|cancel):"))   # /setwhatsapp
+    app.add_handler(CallbackQueryHandler(handle_contact_callback, pattern=r"^cont_(del|keep):"))   # /delcontact confirmation
     app.add_handler(CallbackQueryHandler(handle_reject_callback, pattern=r"^usr_(del|keep):"))   # /reject confirmation
     app.add_handler(CallbackQueryHandler(handle_callback)) # call if press button
 
