@@ -1,5 +1,5 @@
-# Production stack for the Tencent server: Postgres + the bot. Nothing is published to the internet
-# (no "ports:"), so only the bot can reach the database, through the private compose network.
+# Production stack for the Tencent server: Postgres + the bot + WhatsApp gateway + the website. Nothing is published to the
+# internet: the database and the gateway have no "ports:", and the website listens on 127.0.0.1 only (Tailscale carries it).
 #
 # Always run it like this (the --env-file is what fills in ${POSTGRES_PASSWORD} below):
 #   docker compose --env-file .env.prod -f docker-compose.prod.yml <up -d | ps | logs -f bot | stop bot | ...>
@@ -44,6 +44,34 @@ services:
     volumes:
       - ./logs:/app/logs
     mem_limit: 384m
+    logging: *logging
+
+  # The website. Published ONLY on this machine's loopback (127.0.0.1:8000), never on the internet: Tailscale ("tailscale serve")
+  # carries it to your devices over HTTPS (see DEPLOY.md). Same image as the bot, different command. No access log on purpose:
+  # the one-time login link is part of the address and must not end up in the logs.
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Deliberately NOT env_file: the website faces the network, so it gets only what it needs (no Telegram token, no AI key).
+    environment:
+      DATABASE_URL: postgresql://expense:${POSTGRES_PASSWORD}@db:5432/expense
+      DB_SSLMODE: disable
+      ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:?set ADMIN_TELEGRAM_ID in .env.prod}
+      WAHA_URL: http://waha:3000
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WEB_BASE_URL: ${WEB_BASE_URL:-}
+    command: ["python", "-m", "uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 256m
     logging: *logging
 
   # WhatsApp gateway (WAHA, open source, runs on this server). NO "ports:" on purpose: only the bot can reach it,

@@ -1,6 +1,6 @@
 import openai
 from openai import OpenAI
-from dotenv import set_key
+from core import settings
 from config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL, LLM_MODEL
 from datetime import datetime, timedelta, timezone
 import json
@@ -8,8 +8,21 @@ import os
 import re
 import time
 
-# .env overrides config.py's default so /model switches survive a restart
+# The model in use: the database setting (changed with /model or on the website) wins; .env / config.py is the fallback.
 LLM_MODEL = os.getenv("LLM_MODEL", LLM_MODEL)
+_model_cache = {"at": 0.0, "value": None}
+MODEL_CACHE_SECONDS = 10                      # the bot notices a change made on the website within this time
+
+
+def current_model() -> str:
+    now = time.monotonic()
+    if now - _model_cache["at"] > MODEL_CACHE_SECONDS:
+        try:
+            _model_cache["value"] = settings.get(settings.MODEL_KEY)
+        except Exception:                      # the database is busy: keep what we had, never fail an expense because of it
+            pass
+        _model_cache["at"] = now
+    return _model_cache["value"] or LLM_MODEL
 
 client = OpenAI(
     api_key=OPENROUTER_API_KEY,
@@ -42,14 +55,9 @@ def _chat(**kwargs):
 
 
 def switch_model(new_model: str):
-    """Switch the active LLM model, persisting the choice to .env."""
-    global LLM_MODEL, client
-    LLM_MODEL = new_model
-    client = OpenAI(
-        api_key=OPENROUTER_API_KEY,
-        base_url=OPENROUTER_BASE_URL
-    )
-    set_key(".env", "LLM_MODEL", new_model)
+    """Switch the active LLM model. Saved in the database, so it survives restarts and rebuilds and the website can show it."""
+    settings.set(settings.MODEL_KEY, new_model)
+    _model_cache.update(at=time.monotonic(), value=new_model)
 
 SYSTEM_PROMPT = """You are an expense tracking assistant. Today is {today}.
 Current Malaysia time: {current_time_myt} MYT
@@ -328,7 +336,7 @@ def _fix_remarks_amounts(remarks: str, other) -> str:
 def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
     try:
         response = _chat(
-            model=LLM_MODEL,
+            model=current_model(),
             messages=[
                 {"role": "system", "content": get_prompt()},
                 {"role": "user", "content": user_message}
@@ -437,7 +445,7 @@ Data:
 
     try:
         response = _chat(
-            model=LLM_MODEL,
+            model=current_model(),
             messages=[{"role": "user", "content": prompt}],
             max_tokens=350,
             temperature=0.4

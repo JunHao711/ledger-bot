@@ -8,14 +8,27 @@ from datetime import date, datetime, time, timezone
 
 from psycopg2.extras import RealDictCursor
 
+import config
 from core.database import get_conn
 from core.reminders.schedule import next_fire
 
-COLUMNS = ("id, telegram_id, kind, message, channel, recipient, recipient_label, time_of_day, once_date, weekdays, "
+COLUMNS = ("id, telegram_id, kind, message, channel, recipient, recipient_label, prefix, time_of_day, once_date, weekdays, "
            "lunar_days, lead_days, enabled, next_fire_at, last_fired_at, finished_at, created_at")
 RECIPIENT = re.compile(r"[0-9]{8,15}|[0-9]+(-[0-9]+)?@g\.us")   # a number, or a WhatsApp group id
 
 DEFAULT_LUNAR_MESSAGE = "记得准备相关开销 🙏"
+
+
+def whatsapp_allowed(telegram_id: int) -> bool:
+    """WhatsApp reminders use the dedicated number, so for now only the admin may create them (Telegram bot AND website)."""
+    return telegram_id == config.ADMIN_TELEGRAM_ID
+
+
+def weekly_exists(telegram_id: int, message: str, channel: str, recipient=None) -> bool:
+    """Is there already a weekly reminder with this text (any capitals) on this channel to this recipient?"""
+    wanted = (message or "").strip().lower()
+    return any(r["kind"] == "weekly" and r["channel"] == channel and r["recipient"] == recipient
+               and r["message"].strip().lower() == wanted for r in list_for(telegram_id))
 
 
 def _leads(lead_days) -> list:
@@ -31,10 +44,18 @@ def _insert(rule: dict, now: datetime) -> str:
     if rule["channel"] not in ("telegram", "whatsapp"):
         raise ValueError("channel must be telegram or whatsapp")
     if rule["channel"] == "whatsapp":
+        if not whatsapp_allowed(rule["telegram_id"]):
+            raise ValueError("WhatsApp reminders are only available to the admin for now")
         if not RECIPIENT.fullmatch(rule.get("recipient") or ""):
             raise ValueError("a WhatsApp reminder needs a recipient: a phone number or a group")
     else:
         rule = {**rule, "recipient": None, "recipient_label": None}      # Telegram reminders go to the user
+    prefix = rule.get("prefix")
+    if prefix is not None:
+        prefix = prefix.strip()
+        if len(prefix) > 40 or "\n" in prefix or "\r" in prefix:
+            raise ValueError("the opening words must be one line of at most 40 characters")
+    rule = {**rule, "prefix": prefix}
     first = next_fire(rule, now)
     if first is None:
         raise ValueError("that time has already passed: the reminder would never fire")
@@ -42,9 +63,9 @@ def _insert(rule: dict, now: datetime) -> str:
     try:
         cur = conn.cursor()
         cur.execute(
-            """INSERT INTO reminder_rules (telegram_id, kind, message, channel, recipient, recipient_label, time_of_day,
-                                           once_date, weekdays, lunar_days, lead_days, next_fire_at, created_at)
-               VALUES (%(telegram_id)s, %(kind)s, %(message)s, %(channel)s, %(recipient)s, %(recipient_label)s,
+            """INSERT INTO reminder_rules (telegram_id, kind, message, channel, recipient, recipient_label, prefix,
+                                           time_of_day, once_date, weekdays, lunar_days, lead_days, next_fire_at, created_at)
+               VALUES (%(telegram_id)s, %(kind)s, %(message)s, %(channel)s, %(recipient)s, %(recipient_label)s, %(prefix)s,
                        %(time_of_day)s, %(once_date)s, %(weekdays)s, %(lunar_days)s, %(lead_days)s, %(next_fire_at)s,
                        %(created_at)s)
                RETURNING id""",
@@ -58,22 +79,26 @@ def _insert(rule: dict, now: datetime) -> str:
 
 
 def add_once(telegram_id: int, message: str, once_date: date, time_of_day: time, lead_days=(0,),
-             channel: str = "telegram", now: datetime = None, recipient: str = None, recipient_label: str = None) -> str:
+             channel: str = "telegram", now: datetime = None, recipient: str = None, recipient_label: str = None,
+             prefix: str = None) -> str:
     """A reminder about one date. lead_days = days before to remind as well (0 = the day itself).
-    A WhatsApp reminder needs `recipient` (digits or a group id); `recipient_label` is how it is shown to the user."""
+    A WhatsApp reminder needs `recipient` (digits or a group id); `recipient_label` is how it is shown to the user.
+    prefix = its own opening words (None = the default, '' = none); Telegram never sets it."""
     return _insert({"telegram_id": telegram_id, "kind": "once", "message": message.strip(), "channel": channel,
-                    "recipient": recipient, "recipient_label": recipient_label, "time_of_day": time_of_day, "once_date": once_date, "weekdays": None, "lunar_days": None,
+                    "prefix": prefix, "recipient": recipient, "recipient_label": recipient_label, "time_of_day": time_of_day, "once_date": once_date, "weekdays": None, "lunar_days": None,
                     "lead_days": _leads(lead_days)}, now or datetime.now(timezone.utc))
 
 
 def add_weekly(telegram_id: int, message: str, weekdays, time_of_day: time, channel: str = "telegram",
-               now: datetime = None, recipient: str = None, recipient_label: str = None) -> str:
+               now: datetime = None, recipient: str = None, recipient_label: str = None, prefix: str = None) -> str:
     """Every week on these weekdays (0=Mon .. 6=Sun) at this time."""
     days = sorted({int(d) for d in weekdays})
     if not days or days[0] < 0 or days[-1] > 6:
         raise ValueError("weekdays must be numbers 0 (Mon) to 6 (Sun)")
+    if weekly_exists(telegram_id, message, channel, recipient if channel == "whatsapp" else None):
+        raise ValueError(f"A weekly reminder for '{message.strip()}' already exists.")
     return _insert({"telegram_id": telegram_id, "kind": "weekly", "message": message.strip(), "channel": channel,
-                    "recipient": recipient, "recipient_label": recipient_label, "time_of_day": time_of_day, "once_date": None, "weekdays": days, "lunar_days": None,
+                    "prefix": prefix, "recipient": recipient, "recipient_label": recipient_label, "time_of_day": time_of_day, "once_date": None, "weekdays": days, "lunar_days": None,
                     "lead_days": [0]}, now or datetime.now(timezone.utc))
 
 
@@ -84,7 +109,7 @@ def add_lunar(telegram_id: int, message: str, lunar_days, time_of_day: time, lea
     if not days or days[0] < 1 or days[-1] > 30:
         raise ValueError("lunar_days must be numbers 1 to 30")
     return _insert({"telegram_id": telegram_id, "kind": "lunar", "message": message.strip() or DEFAULT_LUNAR_MESSAGE,
-                    "channel": channel, "recipient": recipient, "recipient_label": recipient_label,
+                    "channel": channel, "prefix": None, "recipient": recipient, "recipient_label": recipient_label,
                     "time_of_day": time_of_day, "once_date": None, "weekdays": None, "lunar_days": days, "lead_days": _leads(lead_days)}, now or datetime.now(timezone.utc))
 
 
@@ -114,6 +139,17 @@ def whatsapp_in_use() -> bool:
         conn.close()
 
 
+def whatsapp_reminders_waiting() -> int:
+    """How many WhatsApp reminders can still fire (shown before the dedicated number is disconnected)."""
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT count(*) FROM reminder_rules WHERE channel = 'whatsapp' AND enabled AND finished_at IS NULL")
+        return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
 def has_used(telegram_id: int, recipient: str) -> bool:
     """Has the user ever made a reminder (even a finished one) for this number / group? Used to warn on the FIRST one."""
     conn = get_conn()
@@ -122,6 +158,33 @@ def has_used(telegram_id: int, recipient: str) -> bool:
         cur.execute("SELECT EXISTS (SELECT 1 FROM reminder_rules WHERE telegram_id = %s AND recipient = %s)",
                     (telegram_id, recipient))
         return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
+def delivery_stats(days: int = 7) -> dict:
+    """How sending went over the last `days` days, for everybody (the admin overview): {"sent": n, "failed": n, ...}."""
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT status, count(*) FROM deliveries WHERE fire_at > now() - make_interval(days => %s) GROUP BY status",
+                    (days,))
+        counts = dict(cur.fetchall())
+    finally:
+        conn.close()
+    return {status: counts.get(status, 0) for status in ("sent", "pending", "failed", "skipped")}
+
+
+def recent_deliveries(telegram_id: int, limit: int = 15) -> list:
+    """The latest sends of this user's reminders, newest first: what was sent (or is waiting / failed) and when.
+    (A reminder's history disappears with the reminder.)"""
+    conn = get_conn()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute("SELECT d.id, d.channel, d.status, d.attempts, d.fire_at, d.sent_at, d.last_error, d.message AS text, "
+                    "r.message, r.recipient_label FROM deliveries d JOIN reminder_rules r ON r.id = d.rule_id "
+                    "WHERE r.telegram_id = %s ORDER BY d.fire_at DESC, d.id DESC LIMIT %s", (telegram_id, limit))
+        return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
 

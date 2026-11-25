@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Error {{ code }}{% endblock %}
+{% block content %}
+<div class="min-h-[60vh] grid place-items-center">
+  <article class="card p-8 w-full max-w-md text-center">
+    <p class="text-[56px] font-semibold tracking-tight num leading-none mb-3">{{ code }}</p>
+    <p class="text-soft mb-6">{{ text|bi }}</p>
+    {% if who and code == 403 %}<p class="text-[13px] text-mute mb-6">{{ t("You are signed in as", "你现在登录的是") }} <strong>{{ who.name }}</strong> ({{ t("Admin", "管理员") if who.is_admin else t("Member", "成员") }}).</p>{% endif %}
+    <a href="/" class="btn btn-ghost">{{ icon("house", "w-4 h-4") }}{{ t("Home", "首页") }}</a>
+  </article>
+</div>
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import message_box, csrf_field %}
+{% block title %}Import & export{% endblock %}
+{% block content %}
+<a href="/more" class="inline-flex items-center gap-1 text-sm font-medium text-mute mb-3">{{ icon("chevron-left", "w-4 h-4") }}{{ t("More", "更多") }}</a>
+{% if done %}<div class="flash flash-ok" role="status">{{ t("Import finished:", "导入完成：") }} {{ done.added }} {{ t("new", "新增") }}, {{ done.replaced }} {{ t("replaced", "覆盖") }}, {{ done.skipped }} {{ t("skipped", "跳过") }}.</div>{% endif %}
+{{ message_box("bad", error) }}
+<header class="mb-6"><h1 class="h1">{{ t("Import & export", "导入和导出") }}</h1>
+  <p class="text-mute mt-1">{{ t("Your data is yours: download it any time as CSV (opens in Excel or Google Sheets).", "你的数据随时可以下载成 CSV（可用 Excel 或 Google Sheets 打开）。") }}</p></header>
+
+<h2 class="section-label">{{ t("Export", "导出") }}</h2>
+<div class="grid lg:grid-cols-2 gap-4 mb-8">
+  <section class="card p-5">
+    <h3 class="h2">{{ t("Expenses", "账目") }}</h3>
+    <form method="get" action="/export/expenses.csv" class="mt-4 flex flex-wrap items-end gap-3">
+      <div><label class="label" for="x-month">{{ t("Month (leave empty for everything)", "月份（留空 = 全部）") }}</label><input id="x-month" class="field !w-48" type="month" name="month"></div>
+      <button type="submit" class="btn btn-primary">{{ icon("arrow-up-right", "w-4 h-4") }}{{ t("Download CSV", "下载 CSV") }}</button>
+    </form>
+  </section>
+  <section class="card p-5">
+    <h3 class="h2">{{ t("Reminders and contacts", "提醒和联系人") }}</h3>
+    <div class="mt-4 flex flex-wrap gap-3">
+      <a class="btn btn-ghost" href="/export/reminders.csv">{{ t("Reminders CSV", "提醒 CSV") }}</a>
+      {% if who.whatsapp %}<a class="btn btn-ghost" href="/export/contacts.csv">{{ t("Contacts CSV", "联系人 CSV") }}</a>{% endif %}
+    </div>
+  </section>
+</div>
+
+<h2 class="section-label">{{ t("Import expenses", "导入账目") }}</h2>
+<section class="card p-5 lg:p-7 max-w-2xl">
+  <form method="post" action="/data/import" enctype="multipart/form-data" class="flex flex-col gap-4">
+    {{ csrf_field(csrf) }}
+    <div><label class="label" for="i-file">{{ t("CSV file", "CSV 文件") }}</label><input id="i-file" class="field !py-2.5" type="file" name="file" accept=".csv,text/csv" required></div>
+    <label class="flex items-start gap-3 text-sm"><input type="checkbox" name="overwrite" value="1" class="mt-1">
+      <span>{{ t("Overwrite days that already exist (otherwise they are skipped).", "覆盖已经有记录的日子（不勾选就跳过）。") }}</span></label>
+    <div><button type="submit" class="btn btn-primary">{{ t("Preview", "预览") }}</button></div>
+  </form>
+  <div class="mt-6 text-sm text-soft">
+    <p class="font-semibold mb-2">{{ t("Format", "格式") }}</p>
+    <pre class="p-3 rounded-xl tint overflow-x-auto text-[13px]">Date,Breakfast,Lunch,Dinner,Other,Remarks
+2026-11-24,5,11.5,,28,spaylater(28)
+24/11/2026,,9.9,,,</pre>
+    <p class="mt-2 text-mute">{{ t("Date as YYYY-MM-DD or DD/MM/YYYY. Empty amounts are 0. Total and Status are calculated, so they are ignored. Nothing is saved until you confirm the preview.", "日期写 YYYY-MM-DD 或 DD/MM/YYYY，空的金额算 0。Total 和 Status 是算出来的，会被忽略。预览确认之前不会保存任何东西。") }}</p>
+  </div>
+</section>
+{% endblock %}

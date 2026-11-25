@@ -18,7 +18,7 @@ START_WAIT = 30       # how long the session may take to produce its first QR co
 POLL = 4              # how often we look at the state and fetch the current QR (WhatsApp rotates it every ~20 s)
 LINK_WINDOW = 150     # how long we wait for the scan before giving up
 
-NOT_CONFIGURED = "⚠️ WhatsApp is not set up on this server yet.\n这台服务器还没有设置 WhatsApp。"
+NOT_CONFIGURED = whatsapp.NOT_CONFIGURED_TEXT
 IN_PROGRESS = "⏳ A linking attempt is already running. Scan the QR code above.\n已经有一个连接流程在进行中，请扫上面的二维码。"
 CAPTION = ("📱 Scan this with the phone of the DEDICATED WhatsApp number:\n"
            "WhatsApp → Settings → Linked devices → Link a device\n\n"

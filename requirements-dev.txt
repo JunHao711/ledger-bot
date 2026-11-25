@@ -1,0 +1,3 @@
+# Only for running the tests on your own computer (not installed in the Docker image).
+# pip install -r requirements.txt -r requirements-dev.txt
+httpx==0.28.1        # the website tests drive the app with it (fastapi.testclient)

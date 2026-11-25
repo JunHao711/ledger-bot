@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
+{% block title %}More{% endblock %}
+{% block content %}
+<header class="mb-6"><h1 class="h1">{{ t("More", "更多") }}</h1></header>
+<ul class="flex flex-col gap-3 mb-8">
+  {% if who.whatsapp %}
+  <li><a class="card p-4 flex items-center gap-4 row" href="/contacts"><span class="list-icon">{{ icon("users") }}</span><span class="flex-1"><span class="block font-semibold">{{ t("Contacts", "联系人") }}</span><span class="block text-[13px] text-mute">{{ t("People and groups for WhatsApp reminders", "WhatsApp 提醒的联系人和群") }}</span></span>{{ icon("chevron-right", "w-4 h-4 text-mute") }}</a></li>
+  {% endif %}
+  <li><a class="card p-4 flex items-center gap-4 row" href="/recurring"><span class="list-icon">{{ icon("repeat") }}</span><span class="flex-1"><span class="block font-semibold">{{ t("Monthly bills", "每月固定开销") }}</span><span class="block text-[13px] text-mute">{{ t("Logged as expenses automatically", "自动记入账目") }}</span></span>{{ icon("chevron-right", "w-4 h-4 text-mute") }}</a></li>
+  <li><a class="card p-4 flex items-center gap-4 row" href="/data"><span class="list-icon">{{ icon("chart-column") }}</span><span class="flex-1"><span class="block font-semibold">{{ t("Import & export", "导入和导出") }}</span><span class="block text-[13px] text-mute">{{ t("Download or import your data as CSV", "用 CSV 下载或导入你的数据") }}</span></span>{{ icon("chevron-right", "w-4 h-4 text-mute") }}</a></li>
+  {% if who.whatsapp %}
+  <li><a class="card p-4 flex items-center gap-4 row" href="/whatsapp"><span class="list-icon list-icon-teal">{{ icon("message-circle") }}</span><span class="flex-1"><span class="block font-semibold">WhatsApp</span><span class="block text-[13px] text-mute">{{ t("Connection and QR code", "连接状态和扫码") }}</span></span>{{ icon("chevron-right", "w-4 h-4 text-mute") }}</a></li>
+  {% endif %}
+  {% if who.is_admin %}
+  <li><a class="card p-4 flex items-center gap-4 row" href="/admin"><span class="list-icon">{{ icon("info") }}</span><span class="flex-1"><span class="block font-semibold">{{ t("Admin", "管理") }}</span><span class="block text-[13px] text-mute">{{ t("Users and sending status", "用户和发送状态") }}</span></span>{{ icon("chevron-right", "w-4 h-4 text-mute") }}</a></li>
+  {% endif %}
+</ul>
+<div class="flex flex-wrap gap-3">
+  <form method="post" action="/logout">{{ csrf_field(csrf) }}<button type="submit" class="btn btn-ghost">{{ icon("log-out", "w-4 h-4") }}{{ t("Log out", "退出") }}</button></form>
+  <form method="post" action="/logout-all">{{ csrf_field(csrf) }}<button type="submit" class="btn btn-ghost">{{ t("Log out everywhere", "所有设备退出") }}</button></form>
+</div>
+{% endblock %}

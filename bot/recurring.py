@@ -9,7 +9,7 @@ from telegram.ext import ContextTypes
 from bot.common import approved_only
 from core import expense_store as store
 from core.llm import myt_now
-from core.recurring import get_user_items, add_item, remove_item, get_log_time, set_log_time
+from core.recurring import get_user_items, add_item, remove_item, get_log_time, set_log_time, set_log_time_myt
 from core.users import get_user
 
 logger = logging.getLogger(__name__)
@@ -93,13 +93,11 @@ async def set_recurring_time(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.message.reply_text("Usage: /setrecurringtime <HH:MM>\nExample: /setrecurringtime 09:00")
         return
     try:
-        myt_h, myt_m = map(int, context.args[0].split(":"))
-        assert 0 <= myt_h <= 23 and 0 <= myt_m <= 59
-    except (ValueError, AssertionError):
+        shown = set_log_time_myt(telegram_id, context.args[0])
+    except ValueError:
         await update.message.reply_text("⚠️ Invalid time. Use HH:MM format, e.g. 09:00")
         return
-    utc_h = (myt_h - 8) % 24
-    set_log_time(telegram_id, f"{utc_h:02d}:{myt_m:02d}")
+    myt_h, myt_m = map(int, shown.split(":"))
     schedule_recurring_job(context.job_queue, telegram_id)
     period = "AM" if myt_h < 12 else "PM"
     display_hour = myt_h % 12 or 12

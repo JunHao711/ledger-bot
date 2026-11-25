@@ -32,30 +32,9 @@ async def add_contact(update, context):
         return
     name, text = context.args[0], " ".join(context.args[1:])
     try:
-        contacts.check_name(name)                                     # a bad name (or arguments the wrong way round) is
-        number = whatsapp.normalize_number(text)                      # refused before WAHA is asked anything
+        number = await asyncio.to_thread(contacts.add_person, update.effective_user.id, name, text)
     except ValueError as e:
         await message.reply_text(str(e))
-        return
-    if not whatsapp.configured():
-        await message.reply_text(NOT_CONFIGURED)
-        return
-    try:
-        state = await asyncio.to_thread(whatsapp.status)
-        if state["state"] != "WORKING":
-            await message.reply_text("⚠️ WhatsApp is not linked yet. Send /linkwhatsapp first.\n"
-                                     "WhatsApp 还没有连接，请先发送 /linkwhatsapp。")
-            return
-        if not await asyncio.to_thread(whatsapp.check_number, number):
-            await message.reply_text(f"⚠️ +{number} is not on WhatsApp. Check the number.\n+{number} 不是 WhatsApp 号码，请检查。")
-            return
-    except whatsapp.WhatsAppError as e:
-        await message.reply_text(f"⚠️ {e}")
-        return
-    try:
-        await asyncio.to_thread(contacts.add, update.effective_user.id, name, number)
-    except ValueError as e:
-        await message.reply_text(f"⚠️ {e}")
         return
     await message.reply_text(f"✅ Saved {contacts.label_for(name, 'person', number)}. Nothing was sent to them.\n"
                              f"已保存。没有向对方发送任何消息。")

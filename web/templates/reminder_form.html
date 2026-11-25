@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_macros.html" import message_box, csrf_field %}
+{% block title %}New reminder{% endblock %}
+{% block content %}
+<a href="/reminders" class="inline-flex items-center gap-1 text-sm font-medium text-mute mb-3">{{ icon("chevron-left", "w-4 h-4") }}{{ t("Reminders", "提醒") }}</a>
+<h1 class="h1 mb-6">{{ t("New reminder", "新建提醒") }}</h1>
+{{ message_box("bad", error) }}
+
+<div class="grid lg:grid-cols-5 gap-6 items-start">
+  <form method="post" action="/reminders/new" class="card p-5 lg:p-7 lg:col-span-3 flex flex-col gap-6" data-preview-form data-kind="{{ kind }}">
+    {{ csrf_field(csrf) }}
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <div class="seg self-start"><a href="/reminders/new?kind=once" {% if kind == "once" %}aria-current="true"{% endif %}>{{ t("One-off", "一次性") }}</a><a href="/reminders/new?kind=weekly" {% if kind == "weekly" %}aria-current="true"{% endif %}>{{ t("Weekly", "每周") }}</a></div>
+
+    <div><label class="label" for="f-message">{{ t("Message", "内容") }}</label>
+      <textarea id="f-message" class="field" name="message" rows="5" required maxlength="3000" data-tabs placeholder="pay rent">{{ values.message or '' }}</textarea>
+      <p class="hint mt-1.5">{{ t("Line breaks, spaces and tabs are kept exactly as you type them. Tab inserts a tab; press Esc, then Tab, to move to the next field.", "换行、空格和 Tab 都会原样保留。按 Tab 是插入制表符；先按 Esc 再按 Tab 才会跳到下一个栏位。") }}</p></div>
+
+    {% if kind == "once" %}
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="label" for="f-date">{{ t("Date", "日期") }}</label><input id="f-date" class="field" type="date" name="when_date" required min="{{ today }}" value="{{ values.date or '' }}"></div>
+      <div><label class="label" for="f-time">{{ t("Time", "时间") }}</label><input id="f-time" class="field" type="time" name="when_time" required value="{{ values.time or '09:00' }}"></div>
+    </div>
+    <fieldset><legend class="label">{{ t("Also remind me", "提前提醒") }}</legend>
+      <div class="flex flex-wrap gap-2">
+        {% for n, en, zh in leads %}<label class="chip"><input class="sr-only" type="checkbox" name="lead" value="{{ n }}" {% if n|string in checked_leads %}checked{% endif %}><span>{{ t(en, zh) }}</span></label>{% endfor %}
+      </div></fieldset>
+    {% else %}
+    <div><label class="label" for="f-time">{{ t("Time", "时间") }}</label><input id="f-time" class="field !w-40" type="time" name="when_time" required value="{{ values.time or '09:00' }}"></div>
+    <fieldset><legend class="label">{{ t("Days", "星期") }}</legend>
+      <div class="flex flex-wrap gap-2">
+        {% for i, name in days %}<label class="chip"><input class="sr-only" type="checkbox" name="days" value="{{ i }}" {% if i|string in checked_days %}checked{% endif %}><span>{{ name }}</span></label>{% endfor %}
+      </div></fieldset>
+    {% endif %}
+
+    <fieldset class="group/to"><legend class="label">{{ t("Send to", "发给谁") }}</legend>
+      {% set target = values.target or ("number" if values.number else ("wa:" ~ (values.contact or "") if values.channel == "whatsapp" else "telegram")) %}
+      <div class="flex flex-wrap gap-2">
+        <label class="chip"><input class="sr-only" type="radio" name="target" value="telegram" data-label="Telegram → me" {% if target == "telegram" %}checked{% endif %}><span>{{ icon("send", "w-4 h-4") }}{{ t("Telegram (me)", "Telegram（我）") }}</span></label>
+        {% if who.whatsapp %}
+        <label class="chip"><input class="sr-only" type="radio" name="target" value="wa:" data-label="WhatsApp → me" {% if target == "wa:" %}checked{% endif %}><span>{{ icon("message-circle", "w-4 h-4") }}{{ t("WhatsApp (me)", "WhatsApp（我）") }}</span></label>
+        {% for c in people %}{% if c.name|lower != "me" %}<label class="chip"><input class="sr-only" type="radio" name="target" value="wa:{{ c.name }}" data-label="WhatsApp → {{ c.name }}" {% if target == "wa:" ~ c.name %}checked{% endif %}><span>{{ icon("users" if c.kind == "group" else "message-circle", "w-4 h-4") }}{{ c.name }}</span></label>{% endif %}{% endfor %}
+        <label class="chip"><input class="sr-only" type="radio" name="target" value="number" data-label="WhatsApp → number" {% if target == "number" %}checked{% endif %}><span>{{ icon("plus", "w-4 h-4") }}{{ t("A number", "一个号码") }}</span></label>
+        {% endif %}
+      </div>
+      {% if who.whatsapp %}
+      <div class="hidden group-has-[input[value=number]:checked]/to:block mt-4">
+        <label class="label" for="f-number">{{ t("WhatsApp number", "WhatsApp 号码") }} <span class="font-normal text-mute">{{ t("(checked with WhatsApp)", "（会先检查）") }}</span></label>
+        <input id="f-number" class="field" type="text" name="number" inputmode="tel" value="{{ values.number or '' }}" placeholder="+60 12-345 6789">
+      </div>
+      <p class="hint mt-3 flex items-start gap-2 text-amber-ink group-has-[input[value=telegram]:checked]/to:hidden">{{ icon("triangle-alert", "w-4 h-4 mt-0.5") }}<span>{{ t("First time to a number? Ask them to save the dedicated number and say hi first.", "第一次发给某个号码时，请对方先存下专用号码并发一句 hi。") }}</span></p>
+      <p class="hint mt-1">{{ t("Add people and groups on the Contacts page.", "联系人和群请在「联系人」页面添加。") }}</p>
+      {% else %}
+      <p class="hint mt-3">{{ t("WhatsApp reminders (to other people and groups) are available to the admin only for now.", "发给别人或群的 WhatsApp 提醒暂时只有管理员可以使用。") }}</p>
+      {% endif %}
+    </fieldset>
+
+    <fieldset><legend class="label">{{ t("Opening words", "开头的话") }}</legend>
+      <div class="seg mb-3">
+        <label><input class="sr-only" type="radio" name="prefix_mode" value="default" {% if values.prefix_mode in (None, "default") %}checked{% endif %}><span>{{ t("Default", "默认") }}</span></label>
+        <label><input class="sr-only" type="radio" name="prefix_mode" value="none" {% if values.prefix_mode == "none" %}checked{% endif %}><span>{{ t("None", "不加") }}</span></label>
+        <label><input class="sr-only" type="radio" name="prefix_mode" value="custom" {% if values.prefix_mode == "custom" %}checked{% endif %}><span>{{ t("Custom", "自定义") }}</span></label>
+      </div>
+      <input class="field" type="text" name="prefix_text" maxlength="40" value="{{ values.prefix_text or '' }}" placeholder="🎂 Happy birthday:" aria-label="Opening words">
+    </fieldset>
+
+    <div class="flex items-center gap-3 pt-1">
+      <button type="submit" class="btn btn-primary flex-1 lg:flex-none lg:px-8">{{ t("Save reminder", "保存提醒") }}</button>
+      <a href="/reminders" class="btn btn-ghost">{{ t("Cancel", "取消") }}</a>
+    </div>
+  </form>
+
+  <aside class="lg:col-span-2 lg:sticky lg:top-8">
+    <p class="section-label">{{ t("What they will see", "对方会收到") }}</p>
+    <div class="card p-5 bg-teal-bg">
+      <div class="flex items-center gap-2 mb-3 text-[13px] font-medium text-mute">{{ icon("message-circle", "w-4 h-4") }}<span id="pv-where">Telegram → me</span></div>
+      <div class="bubble"><p id="pv-first">⏰ 提醒 / Reminder: …</p><p id="pv-second" class="mt-1 text-mute"></p></div>
+    </div>
+    <p class="text-[13px] mt-3 px-1 text-mute">{{ t("Saving sends nothing. The message goes out at the time you chose.", "保存后不会发送任何消息，只在设定的时间发出。") }}</p>
+  </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_macros.html" import notice_box, message_box, csrf_field %}
+{% block title %}Reminders{% endblock %}
+{% block content %}
+{{ notice_box(notice) }}
+{{ message_box("warn", warn) }}
+
+{% macro row(r) %}
+<li class="row flex items-center gap-4 px-3 py-3.5">
+  <span class="list-icon {{ 'list-icon-teal' if r.whatsapp }}">{{ icon("message-circle" if r.whatsapp else ("moon" if r.kind == "lunar" else ("repeat" if r.kind == "weekly" else "calendar"))) }}</span>
+  <div class="min-w-0 flex-1">
+    <p class="font-semibold whitespace-pre-wrap break-words line-clamp-3">{{ r.message }}</p>
+    <p class="text-[13px] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-mute">
+      <span class="num">{% if r.date %}{{ r.date }} · {% elif r.lunar %}农历{{ r.lunar }} · {% endif %}{{ r.time }}</span>
+      {% if r.weekdays %}<span class="inline-flex gap-1" aria-label="Days">{% for on in r.weekdays %}<span class="w-5 h-5 rounded-md text-[10px] font-bold grid place-items-center {{ 'bg-ink text-canvas' if on else 'tint text-mute' }}">{{ days_short[loop.index0] }}</span>{% endfor %}</span>{% endif %}
+      <span class="inline-flex items-center gap-1">{% if r.whatsapp %}WhatsApp → {{ r.to }}{% else %}{{ icon("send", "w-3.5 h-3.5") }}Telegram{% endif %}</span>
+      {% if r.leads %}<span>{{ r.leads|join(", ") }}d {{ t("before", "前") }}</span>{% endif %}
+      {% if r.opening is not none %}<span>{% if r.opening == "" %}{{ t("no opening words", "无开头") }}{% else %}{{ t("opening", "开头") }}: {{ r.opening }}{% endif %}</span>{% endif %}
+    </p>
+  </div>
+  <details class="relative">
+    <summary class="icon-btn list-none cursor-pointer" aria-label="Delete">{{ icon("ellipsis") }}</summary>
+    <form method="post" action="/reminders/{{ r.id }}/delete" class="absolute right-0 mt-1 z-10 card p-2 w-44">{{ csrf_field(csrf) }}
+      <button type="submit" class="btn btn-danger btn-sm w-full">{{ icon("trash-2", "w-4 h-4") }}{{ t("Delete", "删除") }}</button></form>
+  </details>
+</li>
+{% endmacro %}
+
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div><p class="eyebrow">{{ t("Reminders", "提醒") }}</p><h1 class="h1">{{ t("Your reminders", "你的提醒") }}</h1></div>
+  <a href="/reminders/new" class="btn btn-primary">{{ icon("plus", "w-4 h-4") }}{{ t("New reminder", "新建提醒") }}</a>
+</header>
+
+{% if not items %}
+<div class="empty">{{ t("No reminders yet.", "还没有提醒。") }}</div>
+{% endif %}
+
+{% if once %}
+<h2 class="section-label">{{ t("One-off", "一次性") }}</h2>
+<section class="card mb-6"><ul class="p-2">{% for r in once %}{{ row(r) }}{% endfor %}</ul></section>
+{% endif %}
+{% if repeating %}
+<h2 class="section-label">{{ t("Repeating", "重复") }}</h2>
+<section class="card mb-6"><ul class="p-2">{% for r in repeating %}{{ row(r) }}{% endfor %}</ul></section>
+{% endif %}
+
+<h2 class="section-label">{{ t("Latest sends", "最近发送") }}</h2>
+{% if history %}
+<section class="card"><ul class="p-2">
+  {% for h in history %}
+  <li class="row flex items-center gap-4 px-3 py-3">
+    <span class="w-9 h-9 rounded-full grid place-items-center shrink-0 {{ 'bg-teal-bg text-teal-ink' if h.status == 'sent' else ('bg-amber-bg text-amber-ink' if h.status == 'pending' else ('bg-coral-bg text-coral-ink' if h.status == 'failed' else 'tint text-mute')) }}">{{ icon("check" if h.status == "sent" else ("clock" if h.status == "pending" else "x"), "w-4 h-4") }}</span>
+    <div class="min-w-0 flex-1"><p class="font-medium truncate">{{ h.message }}</p>
+      <p class="text-[13px] text-mute truncate num">{{ h.channel }}{% if h.recipient_label %} → {{ h.recipient_label }}{% endif %} · {{ h.fire_at.astimezone(tz).strftime("%d %b %H:%M") }}{% if h.last_error and h.status != "sent" %} · {{ h.last_error }}{% endif %}</p></div>
+    {% if h.status == "sent" %}<span class="pill pill-ok">{{ t("Sent", "已发送") }}</span>
+    {% elif h.status == "pending" %}<span class="pill pill-warn">{{ t("Waiting", "等待中") }}{% if h.attempts %} ({{ h.attempts }}x){% endif %}</span>
+    {% elif h.status == "failed" %}<span class="pill pill-bad">{{ t("Failed", "失败") }}</span>
+    {% else %}<span class="pill pill-none">{{ t("Skipped", "已跳过") }}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul></section>
+<p class="text-[13px] text-mute mt-3 px-1">{{ t("History is kept only while the reminder exists.", "提醒被删除后，它的发送记录也会一起删除。") }}</p>
+{% else %}<p class="text-mute px-1">{{ t("Nothing sent yet.", "还没有发送记录。") }}</p>{% endif %}
+{% endblock %}

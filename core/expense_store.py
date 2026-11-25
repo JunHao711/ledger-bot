@@ -136,6 +136,12 @@ def delete_day(telegram_id: int, target_date: str):
         cur.execute("DELETE FROM expenses WHERE telegram_id = %s AND day = %s", (telegram_id, _day(target_date)))
 
 
+def set_day(telegram_id: int, target_date: str, values: dict):
+    """Write a day EXACTLY as given (the website's edit form): amounts and remarks replace what was there, nothing is
+    merged. A day left completely empty has no row. Same function as the /undo button uses."""
+    revert_day(telegram_id, target_date, values)
+
+
 def revert_day(telegram_id: int, target_date: str, snapshot: dict):
     """Put a day back to an earlier snapshot (the /undo button): exact values, nothing merged."""
     day = _day(target_date)
@@ -166,6 +172,11 @@ def _month_rows(telegram_id: int, month: str) -> list:
         cur.execute("SELECT day, breakfast, lunch, dinner, other, remarks FROM expenses "
                     "WHERE telegram_id = %s AND day >= %s AND day < %s ORDER BY day", (telegram_id, first, after))
         return [(d, float(b), float(lu), float(di), float(o), r) for d, b, lu, di, o, r in cur.fetchall()]
+
+
+def month_days(telegram_id: int, month: str) -> list:
+    """Every day of the month that has a row, oldest first: the same shape as get_day()."""
+    return [_as_dict(day.isoformat(), (b, lu, di, o, remarks)) for day, b, lu, di, o, remarks in _month_rows(telegram_id, month)]
 
 
 def month_summary(telegram_id: int, month: str, _compare: bool = True) -> dict:

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<div class="min-h-[70vh] grid place-items-center">
+  <article class="card p-8 w-full max-w-md text-center">
+    <span class="w-12 h-12 rounded-2xl grid place-items-center bg-ink text-canvas mx-auto mb-5">{{ icon("lock-keyhole", "w-6 h-6") }}</span>
+    <h1 class="h1 !text-[26px] mb-2">{{ t("Log in", "登录") }}</h1>
+    <p class="text-soft">{{ t("There is no password. Open Telegram, send /weblogin to the bot, and open the link it sends back.", "没有密码。请在 Telegram 里给 bot 发送 /weblogin，然后打开它回复的链接。") }}</p>
+  </article>
+</div>
+{% endblock %}

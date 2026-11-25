@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_macros.html" import message_box, csrf_field %}
+{% block title %}Groups{% endblock %}
+{% block content %}
+<a href="/contacts" class="inline-flex items-center gap-1 text-sm font-medium text-mute mb-3">{{ icon("chevron-left", "w-4 h-4") }}{{ t("Contacts", "联系人") }}</a>
+<header class="mb-6"><h1 class="h1">{{ t("Groups", "群") }}</h1>
+  <p class="text-mute mt-1">{{ t("The groups the dedicated WhatsApp number is in. Give one a short name to save it.", "专用号码所在的群，起一个简短的名字就能保存。") }}</p></header>
+{{ message_box("bad", error) }}
+{% if groups %}
+<section class="card"><ul class="p-2">
+  {% for g in groups %}
+  <li class="row px-3 py-3.5">
+    <div class="flex items-center gap-4"><span class="list-icon list-icon-teal">{{ icon("users") }}</span>
+      <div class="min-w-0 flex-1"><p class="font-semibold truncate">{{ g.name }}</p><p class="text-[13px] text-mute">{{ g.members }} {{ t("members", "成员") }}</p></div>
+      {% if g.id in saved %}<span class="pill pill-ok">{{ t("Saved as", "已保存为") }} {{ saved[g.id] }}</span>{% endif %}</div>
+    {% if g.id not in saved %}
+    <form method="post" action="/contacts/groups" class="flex items-center gap-2 mt-3">
+      {{ csrf_field(csrf) }}<input type="hidden" name="group_id" value="{{ g.id }}">
+      <input class="field !min-h-[40px]" type="text" name="name" required maxlength="30" placeholder="Name (one word)" aria-label="Name for {{ g.name }}">
+      <button type="submit" class="btn btn-primary btn-sm">{{ t("Save", "保存") }}</button>
+    </form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul></section>
+{% elif not error %}
+<div class="empty">{{ t("The dedicated number is not in any group yet. Add it to a group on your phone first.", "专用号码还没有加入任何群，请先在手机上把它加进群。") }}</div>
+{% endif %}
+{% endblock %}

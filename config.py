@@ -17,6 +17,11 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 WAHA_URL = os.getenv("WAHA_URL")
 WAHA_API_KEY = os.getenv("WAHA_API_KEY")
 
+# The website. WEB_BASE_URL is the address people open it at (e.g. https://ledger.tailXXXX.ts.net, no slash at the end):
+# /weblogin builds its login links from it. Without it the bot says the website is not set up.
+WEB_BASE_URL = (os.getenv("WEB_BASE_URL") or "").rstrip("/")
+WEB_COOKIE_SECURE = os.getenv("WEB_COOKIE_SECURE", "1") != "0"      # "0" only for http://localhost development
+
 # Safety guard: test mode may only use a local database, never Heroku/Supabase.
 if ENV_FILE != ".env" and urlparse(DATABASE_URL or "").hostname not in ("localhost", "127.0.0.1"):
     raise RuntimeError(f"ENV_FILE={ENV_FILE} is test mode but DATABASE_URL is not a local database. Refusing to start.")

@@ -55,6 +55,9 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         init_db()
         wipe()
         users.add_pending_user(U, "t", "T")        # not approved on purpose: approval adds a lunar reminder
+        allow = patch.object(service, "whatsapp_allowed", return_value=True)   # (who may use WhatsApp: see test_web_auth)
+        allow.start()
+        self.addCleanup(allow.stop)
         self.tg = FakeTelegram()
         self.senders = {"telegram": self.tg}
 

@@ -9,6 +9,8 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, Cal
 from bot.admin import start, list_users, approve, reject, handle_reject_callback, model_command, status
 from bot.expenses import handle_message, handle_callback, undo
 from bot.guide import guide
+from bot.web import web_login, web_logout
+from bot.tasks import run_bot_tasks, EVERY as TASK_EVERY
 from bot.contacts import add_contact, list_contacts, del_contact, handle_contact_callback, groups, add_group
 from bot.whatsapp import link_whatsapp, whatsapp_health, HEALTH_EVERY
 from bot.recurring import (
@@ -51,6 +53,8 @@ COMMANDS = [
     ("delcontact", del_contact),
     ("groups", groups),
     ("addgroup", add_group),
+    ("weblogin", web_login),
+    ("weblogout", web_logout),
 ]
 
 
@@ -82,6 +86,8 @@ def build_app():
     # Nothing is kept in memory, so a restart loses nothing (see core/reminders/engine.py).
     app.job_queue.run_repeating(reminder_tick, interval=60, first=5, name="reminder_tick")
     # WhatsApp connection: heal what can be healed, warn the admin on Telegram when it stays down (see bot/whatsapp.py).
+    # What the website asked the bot to do (approve / remove a person, reschedule bills) + the heartbeat it shows (bot/tasks.py).
+    app.job_queue.run_repeating(run_bot_tasks, interval=TASK_EVERY, first=5, name="bot_tasks")
     app.job_queue.run_repeating(whatsapp_health, interval=HEALTH_EVERY, first=60, name="whatsapp_health")
     return app
 

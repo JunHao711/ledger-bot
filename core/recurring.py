@@ -44,6 +44,23 @@ def get_log_time(telegram_id: int) -> str:
         return row[0] if row else DEFAULT_LOG_TIME
 
 
+def get_log_time_myt(telegram_id: int) -> str:
+    """The time monthly bills are logged, as HH:MM Malaysia time (stored as UTC)."""
+    hour, minute = map(int, get_log_time(telegram_id).split(":"))
+    return f"{(hour + 8) % 24:02d}:{minute:02d}"
+
+
+def set_log_time_myt(telegram_id: int, hhmm: str) -> str:
+    """Set the time (HH:MM, Malaysia time). Raises ValueError for anything else. The bot's job must be rescheduled too."""
+    try:
+        hour, minute = map(int, (hhmm or "").strip().split(":"))
+        assert 0 <= hour <= 23 and 0 <= minute <= 59
+    except (ValueError, AssertionError):
+        raise ValueError("Invalid time. Use HH:MM, e.g. 09:00\n时间格式错误，请用 HH:MM，例如 09:00") from None
+    set_log_time(telegram_id, f"{(hour - 8) % 24:02d}:{minute:02d}")
+    return f"{hour:02d}:{minute:02d}"
+
+
 def set_log_time(telegram_id: int, utc_time_str: str):
     with db_cursor(commit=True) as cur:
         cur.execute(

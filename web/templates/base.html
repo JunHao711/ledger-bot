@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" data-lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"includeIndicatorStyles":false}'>
+  <title>{% block title %}Expenses{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💰%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/tailwind.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body data-csrf="{{ csrf }}">
+{% from "_macros.html" import nav_items, bottom_item, display_controls, csrf_field %}
+{% if who %}
+<aside class="hidden lg:flex fixed inset-y-0 left-0 w-64 flex-col p-4 gap-6 border-r border-line bg-canvas z-30" aria-label="Sidebar">
+  <a href="/" class="px-2 pt-2" aria-label="Home"><span class="w-9 h-9 rounded-xl grid place-items-center bg-ink text-canvas">{{ icon("coins") }}</span></a>
+  <button type="button" class="btn btn-primary w-full" data-open="quick-add">{{ icon("plus", "w-4 h-4") }}{{ t("New", "新建") }}</button>
+  <nav class="flex flex-col gap-1" aria-label="Main">{{ nav_items(who, active) }}</nav>
+  <div class="mt-auto flex flex-col gap-3">
+    {{ display_controls() }}
+    <div class="card p-3 flex items-center gap-3 !shadow-none">
+      <span class="w-9 h-9 rounded-full grid place-items-center text-sm font-semibold bg-teal-bg text-teal-ink">{{ who.initials }}</span>
+      <span class="min-w-0 flex-1"><span class="block text-sm font-semibold truncate">{{ who.name }}</span><span class="block text-xs text-mute">{{ t("Admin", "管理员") if who.is_admin else t("Member", "成员") }}</span></span>
+      <form method="post" action="/logout">{{ csrf_field(csrf) }}<button type="submit" class="icon-btn !w-9 !h-9" aria-label="Log out">{{ icon("log-out", "w-4 h-4") }}</button></form>
+    </div>
+  </div>
+</aside>
+
+<header class="lg:hidden flex items-center justify-between px-5 pt-5 pb-1">
+  <a href="/" aria-label="Home"><span class="w-9 h-9 rounded-xl grid place-items-center bg-ink text-canvas">{{ icon("coins", "w-[18px] h-[18px]") }}</span></a>
+  <div class="relative">
+    <button type="button" id="menu-btn" class="w-10 h-10 rounded-full grid place-items-center text-sm font-semibold bg-teal-bg text-teal-ink" aria-label="Settings" aria-expanded="false">{{ who.initials }}</button>
+    <div id="menu" hidden class="absolute right-0 mt-2 p-4 card z-50 flex flex-col gap-3 w-72">
+      {{ display_controls() }}
+      <form method="post" action="/logout">{{ csrf_field(csrf) }}<button type="submit" class="btn btn-ghost w-full">{{ icon("log-out", "w-4 h-4") }}{{ t("Log out", "退出") }}</button></form>
+    </div>
+  </div>
+</header>
+
+<nav class="bottombar" aria-label="Main">
+  {{ bottom_item("/", "house", "Home", "首页", active == "home") }}
+  {{ bottom_item("/expenses", "wallet", "Expenses", "账目", active == "expenses") }}
+  <button type="button" class="fab" data-open="quick-add" aria-label="Add">{{ icon("plus", "w-6 h-6") }}</button>
+  {{ bottom_item("/reminders", "bell", "Reminders", "提醒", active == "reminders") }}
+  {{ bottom_item("/more", "settings-2", "More", "更多", active in ("more", "contacts", "whatsapp", "admin", "data", "recurring")) }}
+</nav>
+
+<dialog id="quick-add" class="sheet" aria-labelledby="quick-add-title">
+  <div class="flex items-center justify-between mb-4">
+    <h2 id="quick-add-title" class="h2">{{ t("Add", "新增") }}</h2>
+    <button type="button" class="icon-btn !w-9 !h-9" data-close aria-label="Close">{{ icon("x", "w-5 h-5") }}</button>
+  </div>
+  <div class="flex flex-col gap-3">
+    <a class="sheet-link" href="/expenses/day/{{ today_iso() }}">
+      <span class="w-11 h-11 rounded-xl grid place-items-center bg-coral-bg text-coral-ink">{{ icon("wallet") }}</span>
+      <span><span class="block font-semibold">{{ t("Add expense", "记一笔") }}</span><span class="block text-[13px] text-mute">{{ t("Log today's spending", "记录今天的花费") }}</span></span>
+    </a>
+    <a class="sheet-link" href="/reminders/new">
+      <span class="w-11 h-11 rounded-xl grid place-items-center bg-teal-bg text-teal-ink">{{ icon("bell") }}</span>
+      <span><span class="block font-semibold">{{ t("New reminder", "新建提醒") }}</span><span class="block text-[13px] text-mute">{{ t("On Telegram or WhatsApp", "发到 Telegram 或 WhatsApp") }}</span></span>
+    </a>
+  </div>
+</dialog>
+{% endif %}
+
+<main class="{% if who %}lg:pl-64{% endif %}">
+  <div class="page">
+    {% block content %}{% endblock %}
+  </div>
+</main>
+
+<div id="toast" role="status" aria-live="polite" class="flash flash-bad fixed left-4 right-4 bottom-28 lg:left-auto lg:right-6 lg:bottom-6 lg:max-w-sm z-50 shadow-lg" hidden></div>
+<script src="/static/vendor/htmx.min.js"></script>
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

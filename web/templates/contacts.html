@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import notice_box, message_box, csrf_field %}
+{% block title %}Contacts{% endblock %}
+{% block content %}
+{{ notice_box(notice) }}
+{{ message_box("bad", error) }}
+<header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div><p class="eyebrow">{{ t("Contacts", "联系人") }}</p><h1 class="h1">{{ t("Who can get a reminder", "谁能收到提醒") }}</h1></div>
+  <a href="/contacts/groups" class="btn btn-ghost">{{ icon("users", "w-4 h-4") }}{{ t("Add a group", "添加群") }}</a>
+</header>
+
+{% if rows %}
+<section class="card mb-6"><ul class="p-2">
+  {% for c in rows %}
+  <li class="row flex items-center gap-4 px-3 py-3.5">
+    <span class="list-icon {{ 'list-icon-teal' if c.kind == 'group' }}">{{ icon("users" if c.kind == "group" else "message-circle") }}</span>
+    <div class="min-w-0 flex-1"><p class="font-semibold truncate">{{ c.name }}</p>
+      <p class="text-[13px] text-mute num">{% if c.kind == "group" %}{{ t("Group", "群") }}{% else %}+{{ c.target }}{% endif %}{% if c.waiting %} · {{ c.waiting }} {{ t("waiting", "个提醒") }}{% endif %}</p></div>
+    <details class="relative">
+      <summary class="icon-btn list-none cursor-pointer" aria-label="Delete">{{ icon("ellipsis") }}</summary>
+      <form method="post" action="/contacts/delete" class="absolute right-0 mt-1 z-10 card p-3 w-64">{{ csrf_field(csrf) }}<input type="hidden" name="name" value="{{ c.name }}">
+        {% if c.waiting %}<p class="text-[13px] text-soft mb-2">{{ c.waiting }} {{ t("saved reminder(s) to them will still be sent (they keep their own copy of the number).", "个已保存的提醒仍会照样发出（提醒自己保存了号码）。") }}</p>{% endif %}
+        <button type="submit" class="btn btn-danger btn-sm w-full">{{ icon("trash-2", "w-4 h-4") }}{{ t("Delete", "删除") }}</button></form>
+    </details>
+  </li>
+  {% endfor %}
+</ul></section>
+{% else %}<div class="empty mb-6">{{ t("No contacts yet.", "还没有联系人。") }}</div>{% endif %}
+
+<section class="card p-5 lg:p-7 max-w-2xl">
+  <h2 class="h2 mb-4">{{ t("Add a person", "添加联系人") }}</h2>
+  <form method="post" action="/contacts" class="flex flex-col gap-4">
+    {{ csrf_field(csrf) }}
+    <div class="grid sm:grid-cols-2 gap-4">
+      <div><label class="label" for="c-name">{{ t("Name", "名字") }} <span class="font-normal text-mute">{{ t("(one word)", "（一个词）") }}</span></label><input id="c-name" class="field" type="text" name="name" required maxlength="30" value="{{ values.name or '' }}" placeholder="Mom"></div>
+      <div><label class="label" for="c-number">{{ t("Number", "号码") }}</label><input id="c-number" class="field" type="text" name="number" required inputmode="tel" value="{{ values.number or '' }}" placeholder="+60 12-345 6789"></div>
+    </div>
+    <p class="hint">{{ t("The number is checked with WhatsApp. Nothing is sent to them.", "会先检查号码有没有 WhatsApp，不会向对方发消息。") }}</p>
+    <div><button type="submit" class="btn btn-primary">{{ t("Save", "保存") }}</button></div>
+  </form>
+  <p class="hint mt-4">{{ t("Tip: save yourself as “me” so reminders with no recipient go to you.", "把自己存成 me，没写收件人的提醒就会发给你。") }}</p>
+</section>
+{% endblock %}

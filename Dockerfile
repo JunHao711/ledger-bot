@@ -14,6 +14,7 @@ COPY main.py config.py ./
 COPY bot ./bot
 COPY core ./core
 COPY migrations ./migrations
+COPY web ./web
 
 # uid 1000 = the default "ubuntu" user on the server, so the ./logs folder we mount stays writable.
 RUN useradd -u 1000 -m app && mkdir -p /app/logs && chown app /app/logs

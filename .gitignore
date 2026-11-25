@@ -22,3 +22,7 @@ backups/
 # personal money data: never commit exports
 *.xlsx
 *.csv
+
+# website design: the Tailwind program (40 MB, downloaded) and the static design previews are not part of the project
+tools/
+design/

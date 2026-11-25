@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_pill, notice_box, date_tile %}
+{% block title %}Expenses · {{ label }}{% endblock %}
+{% block content %}
+{{ notice_box(notice) }}
+<header class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <div>
+    <p class="eyebrow">{{ t("Expenses", "账目") }}</p>
+    <h1 class="h1">{{ label }}</h1>
+  </div>
+  <div class="flex items-center gap-2">
+    <div class="seg"><a href="/expenses?month={{ prev_month }}" aria-label="Previous month">{{ icon("chevron-left", "w-4 h-4") }}</a><a href="/expenses?month={{ next_month }}" aria-label="Next month">{{ icon("chevron-right", "w-4 h-4") }}</a></div>
+    <a href="/expenses/day/{{ today }}" class="btn btn-primary">{{ icon("plus", "w-4 h-4") }}{{ t("Add expense", "记一笔") }}</a>
+  </div>
+</header>
+
+{% if summary.error %}
+  <div class="empty">{{ t("No expenses in " ~ label ~ " yet.", "这个月还没有记录。") }}</div>
+{% else %}
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <section class="card p-5 col-span-2 lg:col-span-1"><p class="text-sm font-medium text-mute">{{ t("Total", "总花费") }}</p>
+      <p class="stat-value">{{ summary.grand_total|money }}</p>
+      {% set mom = summary.month_over_month %}
+      <p class="text-[13px] mt-1 text-mute">{% if mom %}<span class="inline-flex items-center gap-1 font-medium {{ 'text-teal-ink' if (mom.pct or 0) <= 0 else 'text-coral-ink' }}">{{ icon("trending-down" if (mom.pct or 0) <= 0 else "trending-up", "w-4 h-4") }}{{ "%.1f"|format(mom.pct|abs) }}%</span> {{ t("vs last month", "对比上月") }}{% else %}&nbsp;{% endif %}</p></section>
+    <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Days logged", "记录天数") }}</p><p class="stat-value">{{ summary.days_logged }}</p></section>
+    <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Daily average", "日均") }}</p><p class="stat-value">{{ summary.avg_daily|money }}</p></section>
+    <section class="card p-5 col-span-2 lg:col-span-1"><p class="text-sm font-medium text-mute">{{ t("Highest day", "最高一天") }}</p><p class="stat-value">{{ summary.most_expensive_day.total|money }}</p><p class="text-[13px] mt-1 text-mute">{{ summary.most_expensive_day.date }}</p></section>
+  </div>
+
+  <div class="grid lg:grid-cols-5 gap-4 mt-4">
+    <section class="card p-5 lg:col-span-3">
+      <h2 class="h2">{{ t("Spending per day", "每天花费") }}</h2>
+      <div class="bar-wrap mt-4"><canvas data-chart="daily" data-config='{{ daily|tojson }}' role="img"
+        aria-label="Spending per day in {{ label }}. Total {{ summary.grand_total|money }}."></canvas></div>
+    </section>
+    <section class="card p-5 lg:col-span-2">
+      <h2 class="h2">{{ t("Where it went", "去向") }}</h2>
+      <div class="flex items-center gap-6 mt-4">
+        <div class="relative w-32 h-32 shrink-0"><canvas data-chart="meals" data-config='{{ meals|tojson }}' role="img"
+          aria-label="Breakfast {{ summary.total_breakfast|money }}, lunch {{ summary.total_lunch|money }}, dinner {{ summary.total_dinner|money }}, other {{ summary.total_other|money }}."></canvas></div>
+        <ul class="text-sm flex-1 flex flex-col gap-2.5">
+          {% for key, en, zh in meal_rows %}
+          <li class="flex items-center justify-between gap-2"><span class="inline-flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full {{ ['bg-teal', 'bg-[#f3a63b]', 'bg-[#6c7bff]', 'bg-[#8a9993]'][loop.index0] }}"></span>{{ t(en, zh) }}</span><span class="num font-medium whitespace-nowrap">{{ summary["total_" ~ key]|money }}</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="grid lg:grid-cols-2 gap-4 mt-4">
+    <section class="card p-5">
+      <h2 class="h2">{{ t("Average by weekday", "星期平均") }}</h2>
+      <div class="bar-wrap mt-4"><canvas data-chart="weekday" data-config='{{ weekday|tojson }}' role="img" aria-label="Average spending for each weekday."></canvas></div>
+    </section>
+    <section class="card p-5">
+      <h2 class="h2">{{ t("Top “other” items", "主要开销") }}</h2>
+      {% if summary.other_categories %}
+      <ul class="mt-3 flex flex-col">
+        {% for name, amount in summary.other_categories %}<li class="flex items-center justify-between py-2.5 border-b border-line last:border-0"><span>{{ name }}</span><span class="num font-medium">{{ amount|money }}</span></li>{% endfor %}
+        {% if summary.other_remainder %}<li class="flex items-center justify-between py-2.5 text-mute"><span>+{{ summary.other_remainder.count }} {{ t("more", "其余") }}</span><span class="num">{{ summary.other_remainder.amount|money }}</span></li>{% endif %}
+      </ul>
+      {% else %}<p class="mt-3 text-mute text-sm">{{ t("Write remarks like grab(12.5), gym(80) to see them here.", "在备注写 名称(金额) 就会出现在这里。") }}</p>{% endif %}
+    </section>
+  </div>
+
+  <section class="card mt-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 px-5 pt-5 pb-2">
+      <h2 class="h2">{{ t("Days", "每天记录") }}</h2>
+      <form method="get" action="/expenses/go" class="flex items-center gap-2">
+        <input class="field !min-h-[38px] !w-44 !text-sm" type="date" name="day" value="{{ today }}" required aria-label="Date">
+        <button type="submit" class="btn btn-ghost btn-sm">{{ t("Open", "打开") }}</button>
+      </form>
+    </div>
+    <ul class="p-2">
+      {% for d in days %}
+      <li><a href="/expenses/day/{{ d.date }}" class="row flex items-center gap-4 px-3 py-3">{{ date_tile(d.date) }}
+        <div class="flex-1 min-w-0"><p class="font-medium truncate">{{ d.remarks or "—" }}</p></div>
+        <div class="text-right"><p class="num font-semibold">{{ d.total|money }}</p>{{ status_pill(d.status) }}</div>{{ icon("chevron-right", "w-4 h-4 text-mute") }}</a></li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endif %}
+{% endblock %}

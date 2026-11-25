@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
+{% block title %}Import preview{% endblock %}
+{% block content %}
+<a href="/data" class="inline-flex items-center gap-1 text-sm font-medium text-mute mb-3">{{ icon("chevron-left", "w-4 h-4") }}{{ t("Back", "返回") }}</a>
+<header class="mb-6"><h1 class="h1">{{ t("Check before importing", "导入前请检查") }}</h1>
+  <p class="text-mute mt-1">{{ t("Nothing has been saved yet.", "目前还没有保存任何东西。") }}</p></header>
+
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Rows read", "读到的行") }}</p><p class="stat-value">{{ plan.total }}</p></section>
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("New days", "新的日子") }}</p><p class="stat-value text-teal-ink">{{ plan.new }}</p></section>
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Already exist", "已有记录") }}</p><p class="stat-value">{{ plan.existing }}</p>
+    <p class="text-[13px] text-mute mt-1">{% if overwrite %}{{ t("will be replaced", "将被覆盖") }}{% else %}{{ t("will be skipped", "将被跳过") }}{% endif %}</p></section>
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Problems", "有问题的行") }}</p><p class="stat-value {{ 'text-coral-ink' if errors }}">{{ errors|length + more_errors }}</p></section>
+</div>
+
+{% if errors %}
+<section class="card p-5 mb-6"><h2 class="h2 mb-2">{{ t("Rows that will be left out", "会被忽略的行") }}</h2>
+  <ul class="text-sm text-coral-ink flex flex-col gap-1">{% for e in errors %}<li>{{ e }}</li>{% endfor %}{% if more_errors %}<li>+{{ more_errors }} …</li>{% endif %}</ul></section>
+{% endif %}
+
+{% if rows %}
+<section class="card mb-6"><div class="px-5 pt-5 pb-2"><h2 class="h2">{{ t("First rows", "前几行") }}</h2></div>
+  <ul class="p-2">
+    {% for r in rows %}
+    <li class="row flex items-center gap-4 px-3 py-3"><span class="num font-medium w-28">{{ r.day.isoformat() }}</span>
+      <span class="flex-1 min-w-0 truncate text-mute text-sm">{{ r.remarks or "—" }}</span>
+      <span class="num font-semibold">{{ (r.breakfast + r.lunch + r.dinner + r.other)|money }}</span></li>
+    {% endfor %}
+  </ul></section>
+{% endif %}
+
+<form method="post" action="/data/import/confirm" class="flex flex-wrap items-center gap-3">
+  {{ csrf_field(csrf) }}
+  <input type="hidden" name="data" value="{{ data }}">
+  {% if overwrite %}<input type="hidden" name="overwrite" value="1">{% endif %}
+  {% if plan.new or (overwrite and plan.existing) %}<button type="submit" class="btn btn-primary">{{ t("Import", "导入") }} {{ plan.new + (plan.existing if overwrite else 0) }} {{ t("days", "天") }}</button>{% else %}<p class="text-mute">{{ t("There is nothing to import.", "没有可以导入的内容。") }}</p>{% endif %}
+  <a href="/data" class="btn btn-ghost">{{ t("Cancel", "取消") }}</a>
+</form>
+{% endblock %}

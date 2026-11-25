@@ -1,0 +1,51 @@
+{# Small pieces used by several pages. t("English", "中文") writes both languages; icon("name") draws a Lucide icon. #}
+
+{% macro nav_items(who, active) %}
+  {% for key, href, ico, en, zh in [("home", "/", "house", "Home", "首页"), ("expenses", "/expenses", "wallet", "Expenses", "账目"), ("reminders", "/reminders", "bell", "Reminders", "提醒"), ("contacts", "/contacts", "users", "Contacts", "联系人"), ("whatsapp", "/whatsapp", "message-circle", "WhatsApp", "WhatsApp"), ("admin", "/admin", "lock-keyhole", "Admin", "管理"), ("more", "/more", "settings-2", "More", "更多")] %}
+    {% if (key not in ("contacts", "whatsapp") or who.whatsapp) and (key != "admin" or who.is_admin) %}
+    <a class="navlink" href="{{ href }}" {% if active == key %}aria-current="page"{% endif %}>{{ icon(ico) }}<span>{{ t(en, zh) }}</span></a>
+    {% endif %}
+  {% endfor %}
+{% endmacro %}
+
+{% macro bottom_item(href, ico, en, zh, on) %}
+  <a href="{{ href }}" {% if on %}aria-current="page"{% endif %}>{{ icon(ico, "w-[22px] h-[22px]") }}<span class="text-[10px] font-medium">{{ t(en, zh) }}</span></a>
+{% endmacro %}
+
+{# theme and language switches: plain buttons, handled by /static/app.js and remembered in this browser #}
+{% macro display_controls() %}
+  <div class="flex flex-col items-start gap-1.5">
+    <span class="text-xs font-semibold text-mute">{{ t("Theme", "主题") }}</span>
+    <div class="seg" role="group" aria-label="Theme">
+      <button type="button" data-theme-set="light" aria-pressed="false" aria-label="Light">{{ icon("sun", "w-4 h-4") }}</button>
+      <button type="button" data-theme-set="auto" aria-pressed="false" aria-label="Auto">{{ icon("monitor", "w-4 h-4") }}</button>
+      <button type="button" data-theme-set="dark" aria-pressed="false" aria-label="Dark">{{ icon("moon", "w-4 h-4") }}</button>
+    </div>
+  </div>
+  <div class="flex flex-col items-start gap-1.5">
+    <span class="text-xs font-semibold text-mute">{{ t("Language", "语言") }}</span>
+    <div class="seg" role="group" aria-label="Language">
+      <button type="button" data-lang-set="en" aria-pressed="false" aria-label="English">EN</button>
+      <button type="button" data-lang-set="zh" aria-pressed="false" aria-label="中文">中</button>
+      <button type="button" data-lang-set="both" aria-pressed="false" aria-label="English and 中文">EN·中</button>
+    </div>
+  </div>
+{% endmacro %}
+
+{% macro status_pill(status) %}
+  {%- set zh = {"None": "无", "Low": "低", "Medium": "中", "High": "高"} -%}
+  <span class="pill pill-{{ status|lower }}">{{ t(status, zh.get(status, status)) }}</span>
+{% endmacro %}
+
+{% macro csrf_field(csrf) %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+
+{# a notice chosen by the server: (kind, english, chinese) #}
+{% macro notice_box(notice) %}{% if notice %}<div class="flash flash-{{ notice[0] }}" role="status">{{ t(notice[1], notice[2]) }}</div>{% endif %}{% endmacro %}
+
+{# an error or warning text that may hold both languages in one string #}
+{% macro message_box(kind, text) %}{% if text %}<div class="flash flash-{{ kind }}" role="alert">{{ text|bi }}</div>{% endif %}{% endmacro %}
+
+{% macro date_tile(iso) %}
+  {%- set d = iso|string -%}
+  <span class="w-11 text-center shrink-0"><span class="block text-[11px] font-semibold uppercase text-mute">{{ weekday_short(d) }}</span><span class="block text-lg font-semibold leading-tight num">{{ d[8:] }}</span></span>
+{% endmacro %}

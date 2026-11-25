@@ -68,6 +68,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(422, b"{}")
             phone = parse_qs(urlparse(self.path).query)["phone"][0]
             return self._send(200, json.dumps({"numberExists": phone in FakeWaha.registered}).encode())
+        if method == "POST" and self.path == "/api/sessions/default/logout":
+            FakeWaha.state = "SCAN_QR_CODE"                  # like WAHA: logged out, then started again, so it shows a QR code
+            FakeWaha.qr_version += 1
+            return self._send(201, b"{}")
         if method == "GET" and self.path == "/api/default/groups":
             if FakeWaha.state != "WORKING":
                 return self._send(422, b"{}")

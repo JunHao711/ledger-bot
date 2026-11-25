@@ -7,7 +7,7 @@ from bot.reminders import remember_pending, confirm_buttons
 from bot.whatsapp import status_line
 from bot.recurring import schedule_recurring_job
 from config import ADMIN_TELEGRAM_ID
-from core import llm
+from core import llm, settings
 from core.users import (
     is_approved, is_pending, add_pending_user,
     approve_user, reject_user, get_user, get_all_users, expense_summary
@@ -93,10 +93,15 @@ async def approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if user_info["approved"]:
         await update.message.reply_text("User is already approved.")
         return
-    approve_user(target_id)
-    schedule_recurring_job(context.job_queue, target_id)       # their monthly auto-logged expenses (if they add any)
+    await approve_and_welcome(context.bot, context.job_queue, target_id)
     await update.message.reply_text(f"✅ {user_info['full_name']} approved! They can start logging expenses now.")
-    await context.bot.send_message(
+
+
+async def approve_and_welcome(bot, job_queue, target_id: int):
+    """Approve the person, start their monthly-bills job and welcome them. Used by /approve and by the website (task mailbox)."""
+    approve_user(target_id)
+    schedule_recurring_job(job_queue, target_id)       # their monthly auto-logged expenses (if they add any)
+    await bot.send_message(
         chat_id=target_id,
         text=(
             "✅ Your access has been approved!\n\n"
@@ -166,22 +171,16 @@ async def handle_reject_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.edit_message_text(text + "\nTheir expenses were deleted too.\n他的账目也已一并删除。")
 
 
-AVAILABLE_MODELS = [
-    "deepseek/deepseek-v4-flash",
-    "google/gemini-2.5-flash-lite",
-]
-
-
 def model_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(m, callback_data=f"model_select_{m}")] for m in AVAILABLE_MODELS
+        [InlineKeyboardButton(m, callback_data=f"model_select_{m}")] for m in settings.AVAILABLE_MODELS
     ])
 
 
 @admin_only
 async def model_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        f"🧠 Current model: `{llm.LLM_MODEL}`\n\nSelect a model to switch:",
+        f"🧠 Current model: `{llm.current_model()}`\n\nSelect a model to switch:",
         parse_mode="Markdown",
         reply_markup=model_keyboard()
     )
@@ -216,7 +215,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"👥 Approved users: {approved_count}\n"
         f"⏳ Pending users: {pending_count}\n"
         f"❌ Total errors logged: {recent_errors}\n"
-        f"🧠 Current model: `{llm.LLM_MODEL}`\n"
+        f"🧠 Current model: `{llm.current_model()}`\n"
         f"💡 Tokens used today: {daily_tokens['total']} "
         f"({daily_tokens['prompt']} prompt + {daily_tokens['completion']} completion)\n"
         f"{await status_line()}\n\n"

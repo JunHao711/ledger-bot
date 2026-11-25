@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}WhatsApp{% endblock %}
+{% block content %}
+<a href="/more" class="inline-flex items-center gap-1 text-sm font-medium text-mute mb-3">{{ icon("chevron-left", "w-4 h-4") }}{{ t("More", "更多") }}</a>
+<header class="mb-6"><h1 class="h1">WhatsApp</h1>
+  <p class="text-mute mt-1">{{ t("The dedicated number that sends your reminders.", "发送提醒用的专用号码。") }}</p></header>
+<div class="max-w-lg">{% include "_wa_panel.html" %}</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Link expired{% endblock %}
+{% block content %}
+<div class="min-h-[70vh] grid place-items-center">
+  <article class="card p-8 w-full max-w-md text-center">
+    <span class="w-12 h-12 rounded-2xl grid place-items-center bg-coral-bg text-coral-ink mx-auto mb-5">{{ icon("circle-alert", "w-6 h-6") }}</span>
+    <h1 class="h1 !text-[26px] mb-2">{{ t("Link expired", "链接已过期") }}</h1>
+    <p class="text-soft">{{ text|bi }}</p>
+  </article>
+</div>
+{% endblock %}

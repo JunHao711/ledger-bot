@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import notice_box, message_box, csrf_field %}
+{% block title %}Monthly bills{% endblock %}
+{% block content %}
+<a href="/more" class="inline-flex items-center gap-1 text-sm font-medium text-mute mb-3">{{ icon("chevron-left", "w-4 h-4") }}{{ t("More", "更多") }}</a>
+{{ notice_box(notice) }}
+{{ message_box("bad", error) }}
+<header class="mb-6"><h1 class="h1">{{ t("Monthly bills", "每月固定开销") }}</h1>
+  <p class="text-mute mt-1">{{ t("Added to your expenses by itself every month, at", "每月自动记入账目，时间是马来西亚时间") }} {{ log_time }}.</p></header>
+
+{% if items %}
+<section class="card mb-6"><ul class="p-2">
+  {% for i in items %}
+  <li class="row flex items-center gap-4 px-3 py-3.5">
+    <span class="list-icon">{{ icon("repeat") }}</span>
+    <div class="min-w-0 flex-1"><p class="font-semibold truncate">{{ i.name|capitalize }}</p><p class="text-[13px] text-mute">{{ t("Day", "每月") }} {{ i.day }}</p></div>
+    <span class="num font-semibold">{{ i.amount|money }}</span>
+    <details class="relative"><summary class="icon-btn list-none cursor-pointer" aria-label="Remove">{{ icon("ellipsis") }}</summary>
+      <form method="post" action="/recurring/delete" class="absolute right-0 mt-1 z-10 card p-2 w-44">{{ csrf_field(csrf) }}<input type="hidden" name="name" value="{{ i.name }}">
+        <button type="submit" class="btn btn-danger btn-sm w-full">{{ icon("trash-2", "w-4 h-4") }}{{ t("Remove", "删除") }}</button></form></details>
+  </li>
+  {% endfor %}
+</ul></section>
+{% else %}<div class="empty mb-6">{{ t("No monthly bills yet.", "还没有固定开销。") }}</div>{% endif %}
+
+<section class="card p-5 lg:p-7 max-w-2xl">
+  <h2 class="h2 mb-4">{{ t("Add a bill", "添加") }}</h2>
+  <form method="post" action="/recurring" class="flex flex-col gap-4">
+    {{ csrf_field(csrf) }}
+    <div class="grid sm:grid-cols-3 gap-4">
+      <div><label class="label" for="r-name">{{ t("Name", "名字") }}</label><input id="r-name" class="field" type="text" name="name" required maxlength="40" value="{{ values.name or '' }}" placeholder="gym"></div>
+      <div><label class="label" for="r-amount">{{ t("Amount", "金额") }}</label><input id="r-amount" class="field num" type="text" name="amount" required inputmode="decimal" value="{{ values.amount or '' }}" placeholder="108"></div>
+      <div><label class="label" for="r-day">{{ t("Day (1–28)", "日（1–28）") }}</label><input id="r-day" class="field num" type="number" name="day" required min="1" max="28" value="{{ values.day or '' }}" placeholder="1"></div>
+    </div>
+    <div><button type="submit" class="btn btn-primary">{{ t("Add", "添加") }}</button></div>
+  </form>
+  <form method="post" action="/recurring/time" class="mt-6 pt-6 border-t border-line flex flex-wrap items-end gap-3">
+    {{ csrf_field(csrf) }}
+    <div><label class="label" for="r-time">{{ t("Time of day (Malaysia time)", "记账时间（马来西亚时间）") }}</label><input id="r-time" class="field !w-40" type="time" name="time" required value="{{ log_time }}"></div>
+    <button type="submit" class="btn btn-ghost">{{ t("Save time", "保存时间") }}</button>
+  </form>
+</section>
+{% endblock %}

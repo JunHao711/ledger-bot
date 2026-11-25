@@ -54,9 +54,7 @@ BAD_TIME = "⚠️ Invalid time. Use HH:MM, e.g. 09:30\n时间格式错误，请
 BAD_LEADS = "⚠️ Invalid advance days. Use whole numbers like 3 and 1.\n提前天数格式错误，请用整数，例如 3 和 1。"
 NEEDS_SPACE = ("⚠️ Put a space between the time and the text.\nExample: /remind 2026-12-01 09:30 pay rent\n"
                "时间和内容之间要有空格。例：/remind 2026-12-01 09:30 交房租")
-NO_ME = ("⚠️ Who should get it? Write a name or number first, e.g. /remindwa Mom ...\n"
-         "To send to yourself, save your own number once: /addcontact me <your number>\n"
-         "没写发给谁。请先写名字或号码，例如 /remindwa Mom ...；发给自己：先 /addcontact me <你的号码>。")
+NO_ME = contacts.NO_ME_TEXT
 FIRST_TIME = ("⚠️ First reminder to this number. Ask them to save the dedicated WhatsApp number and say hi to it first, "
               "or WhatsApp may treat the message as spam.\n"
               "⚠️ 这是第一次发给这个号码。请对方先存下专用号码并给它发一句 hi，否则可能被当成垃圾信息。")
@@ -184,8 +182,7 @@ def _weekly_pending(telegram_id, description, weekdays, time_str, channel="teleg
         return None, "⚠️ Invalid time or weekdays.\n时间或星期几格式错误。"
     message = str(description).strip()
     to = _to(telegram_id, channel, recipient)
-    if any(r["kind"] == "weekly" and r["channel"] == channel and r["recipient"] == to["recipient"]
-           and r["message"].strip().lower() == message.lower() for r in service.list_for(telegram_id)):
+    if service.weekly_exists(telegram_id, message, channel, to["recipient"]):
         return None, (f"⚠️ A weekly reminder for '{message}' already exists. Delete it first with /delreminder.\n"
                       f"已经存在同名的每周提醒 '{message}'，请先用 /delreminder 删除。")
     rule = {"kind": "weekly", "weekdays": days, "time_of_day": t, "lead_days": [0]}
@@ -215,28 +212,12 @@ async def _send_preview(message, pending: dict):
 
 
 async def recipient_for(telegram_id, who, allow_number=True):
-    """Who a WhatsApp reminder goes to: (Recipient, None) or (None, error text for the user).
-    `who` = what the user wrote (a saved name, or a number if allow_number); empty = the saved contact called "me".
-    A number typed in the command is also checked with WhatsApp, because a typo found now is better than a failed send."""
-    if telegram_id != ADMIN_TELEGRAM_ID:                        # these reminders use the dedicated number: admin only for now
-        return None, ("⚠️ WhatsApp reminders are only available to the admin for now.\n"
-                      "WhatsApp 提醒暂时只有管理员可以使用。")
-    if not who:
-        who = contacts.ME
-        if not await asyncio.to_thread(contacts.find, telegram_id, who):
-            return None, NO_ME
+    """Who a WhatsApp reminder goes to: (Recipient, None) or (None, error text for the user). The rules live in
+    core.contacts.recipient_for (the website uses the same function)."""
     try:
-        recipient = await asyncio.to_thread(contacts.resolve, telegram_id, who, allow_number)
+        return await asyncio.to_thread(contacts.recipient_for, telegram_id, who, allow_number), None
     except ValueError as e:
-        return None, f"⚠️ {e}"
-    if recipient.name is None:                                  # a number written in the command, not a saved contact
-        try:
-            if not await asyncio.to_thread(whatsapp.check_number, recipient.target):
-                return None, (f"⚠️ +{recipient.target} is not on WhatsApp. Check the number.\n"
-                              f"+{recipient.target} 不是 WhatsApp 号码，请检查。")
-        except whatsapp.WhatsAppError as e:
-            return None, f"⚠️ {e}"
-    return recipient, None
+        return None, str(e)
 
 
 async def propose_once(message, telegram_id, description, date_str, time_str=None, lead_days=None, channel="telegram",

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_macros.html" import notice_box, message_box, csrf_field %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+{{ notice_box(notice) }}
+{{ message_box("bad", error) }}
+<header class="mb-6"><p class="eyebrow">{{ t("Admin", "管理") }}</p><h1 class="h1">{{ t("Control room", "控制台") }}</h1></header>
+
+<div class="grid lg:grid-cols-2 gap-4 mb-8">
+  <section class="card p-5">
+    <div class="flex items-center justify-between"><h2 class="h2">Bot</h2>
+      {% if bot.alive %}<span class="pill pill-ok"><span class="w-1.5 h-1.5 rounded-full bg-teal"></span>{{ t("Running", "运行中") }}</span>
+      {% else %}<span class="pill pill-bad">{{ t("Not responding", "没有响应") }}</span>{% endif %}</div>
+    {% if bot.alive %}
+    <dl class="grid grid-cols-3 gap-3 mt-4 text-sm">
+      <div><dt class="text-mute">{{ t("Uptime", "运行时间") }}</dt><dd class="font-semibold num">{{ bot.uptime }}</dd></div>
+      <div><dt class="text-mute">{{ t("Messages today", "今日消息") }}</dt><dd class="font-semibold num">{{ bot.messages }}</dd></div>
+      <div><dt class="text-mute">{{ t("Tokens today", "今日 tokens") }}</dt><dd class="font-semibold num">{{ bot.tokens }}</dd></div>
+    </dl>
+    {% else %}<p class="mt-4 text-sm text-mute">{{ t("No heartbeat in the last minute. Check the bot container on the server.", "最近一分钟没有心跳，请检查服务器上的 bot 容器。") }}</p>{% endif %}
+  </section>
+
+  <section class="card p-5">
+    <h2 class="h2">{{ t("AI model", "AI 模型") }}</h2>
+    <p class="text-sm text-mute mt-1">{{ t("Used for reading messages and the monthly advice.", "用于读懂消息和每月理财建议。") }}</p>
+    <form method="post" action="/admin/model" class="mt-4 flex flex-col gap-3">
+      {{ csrf_field(csrf) }}
+      <div class="flex flex-col gap-2">
+        {% for m in models %}<label class="chip"><input class="sr-only" type="radio" name="model" value="{{ m }}" {% if m == model %}checked{% endif %}><span class="!justify-start w-full">{{ m }}{% if m == model %} · {{ t("current", "当前") }}{% endif %}</span></label>{% endfor %}
+      </div>
+      <div><label class="label" for="m-custom">{{ t("…or another OpenRouter model", "或者其他 OpenRouter 模型") }}</label>
+        <input id="m-custom" class="field" type="text" name="custom" placeholder="vendor/model-name" value="{% if model not in models %}{{ model }}{% endif %}"></div>
+      <div><button type="submit" class="btn btn-primary">{{ t("Use this model", "使用这个模型") }}</button></div>
+    </form>
+  </section>
+</div>
+
+<h2 class="section-label">{{ t("Sending, last 7 days", "近 7 天发送") }}</h2>
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Sent", "已发送") }}</p><p class="stat-value">{{ stats.sent }}</p></section>
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Waiting", "等待中") }}</p><p class="stat-value">{{ stats.pending }}</p></section>
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Failed", "失败") }}</p><p class="stat-value">{{ stats.failed }}</p>
+    <p class="mt-2">{% if stats.failed %}<span class="pill pill-bad">{{ t("Check", "请检查") }}</span>{% else %}<span class="pill pill-ok">OK</span>{% endif %}</p></section>
+  <section class="card p-5"><p class="text-sm font-medium text-mute">{{ t("Skipped", "跳过") }}</p><p class="stat-value">{{ stats.skipped }}</p></section>
+</div>
+
+<h2 class="section-label">{{ t("People", "用户") }}</h2>
+{% if pending %}<div class="flash flash-warn" role="alert">{{ pending }} {{ t("waiting for approval.", "人等待批准。") }}</div>{% endif %}
+<section class="card"><ul class="p-2">
+  {% for r in rows %}
+  <li class="row px-3 py-3.5">
+    <div class="flex items-center gap-4">
+      <span class="w-10 h-10 rounded-full grid place-items-center text-sm font-semibold bg-teal-bg text-teal-ink">{{ (r.full_name or "?")[:1]|upper }}</span>
+      <div class="min-w-0 flex-1"><p class="font-semibold truncate">{{ r.full_name }}{% if r.username %} <span class="font-normal text-mute">@{{ r.username }}</span>{% endif %}</p>
+        <p class="text-[13px] text-mute num">ID {{ r.id }}{% if r.days %} · {{ r.days }} {{ t("days of expenses", "天账目") }}{% endif %}</p></div>
+      {% if r.is_admin %}<span class="pill pill-none">{{ t("Admin", "管理员") }}</span>
+      {% elif r.approved %}<span class="pill pill-ok">{{ t("Approved", "已批准") }}</span>
+      {% else %}<span class="pill pill-warn">{{ t("Pending", "等待中") }}</span>{% endif %}
+    </div>
+    {% if not r.is_admin %}
+    <div class="flex flex-wrap items-start gap-2 mt-3 pl-14">
+      {% if not r.approved %}
+      <form method="post" action="/admin/users/approve">{{ csrf_field(csrf) }}<input type="hidden" name="telegram_id" value="{{ r.id }}"><button type="submit" class="btn btn-primary btn-sm">{{ t("Approve", "批准") }}</button></form>
+      {% endif %}
+      <details>
+        <summary class="btn btn-ghost btn-sm cursor-pointer list-none">{{ t("Remove", "删除用户") }}</summary>
+        <form method="post" action="/admin/users/remove" class="card p-3 mt-2 w-72 flex flex-col gap-3">{{ csrf_field(csrf) }}<input type="hidden" name="telegram_id" value="{{ r.id }}">
+          {% if r.days %}<label class="flex items-start gap-2 text-sm text-coral-ink"><input type="checkbox" name="delete_expenses" value="1" class="mt-1">
+            <span>{{ t("Also permanently delete their", "同时永久删除他的") }} {{ r.days }} {{ t("days of expenses (RM", "天账目（RM") }} {{ "%.2f"|format(r.total) }}).</span></label>{% endif %}
+          <button type="submit" class="btn btn-danger btn-sm">{{ t("Remove this person", "删除这个用户") }}</button>
+        </form>
+      </details>
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul></section>
+
+{% if tasks %}
+<h2 class="section-label mt-8">{{ t("Recent bot actions", "最近的 bot 任务") }}</h2>
+<section class="card"><ul class="p-2">
+  {% for task in tasks %}
+  <li class="row flex items-center gap-4 px-3 py-3">
+    <div class="min-w-0 flex-1"><p class="font-medium">{{ {"approve": "Approve", "reject": "Remove", "reschedule_recurring": "Reschedule monthly bills"}[task.kind] }} <span class="text-mute num">· ID {{ task.payload.telegram_id }}</span></p>
+      {% if task.error %}<p class="text-[13px] text-coral-ink truncate">{{ task.error }}</p>{% endif %}</div>
+    {% if task.status == "done" %}<span class="pill pill-ok">{{ t("Done", "完成") }}</span>{% elif task.status == "failed" %}<span class="pill pill-bad">{{ t("Failed", "失败") }}</span>{% else %}<span class="pill pill-warn">{{ t("Waiting", "等待中") }}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul></section>
+{% endif %}
+{% endblock %}

@@ -87,14 +87,22 @@ def _when(days_left: int) -> str:
     return f"in {days_left} days / 还有{days_left}天"
 
 
+def _opening(rule: dict, default: str, message: str) -> str:
+    """The first line: the opening words (the rule's own `prefix`, or the default for its kind) and the message.
+    An empty prefix means the message alone."""
+    prefix = rule.get("prefix")
+    prefix = default if prefix is None else prefix
+    return f"{prefix} {message}" if prefix else message
+
+
 def render(rule: dict, fire: Fire) -> str:
     """The text that is sent."""
     kind = rule["kind"]
     if kind == "weekly":
-        return f"⏰ {rule['message']}"
+        return _opening(rule, "⏰", rule["message"])
     if kind == "once":
         hhmm = rule["time_of_day"].strftime("%H:%M")
-        return (f"⏰ 提醒 / Reminder: {rule['message']}\n"
+        return (f"{_opening(rule, '⏰ 提醒 / Reminder:', rule['message'])}\n"
                 f"📅 {fire.event_date.isoformat()} {hhmm} — {_when(fire.days_left)}")
     n = lunar_day(fire.event_date)
     icon = "🌕" if n == 15 else "🏮"

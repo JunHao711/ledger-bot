@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_pill, date_tile %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<header class="mb-6 lg:mb-8">
+  <p class="eyebrow">{{ now_myt().strftime("%A, %d %b") }}</p>
+  <h1 class="h1">{{ greeting }}, {{ who.name.split()[0] }}</h1>
+</header>
+
+<div class="grid lg:grid-cols-3 gap-4">
+  <section class="lg:col-span-2 rounded-[20px] p-6 lg:p-8 relative overflow-hidden bg-hero text-hero-ink shadow-xl">
+    <div class="absolute -right-10 -top-12 w-48 h-48 rounded-full bg-white/5"></div>
+    <div class="flex items-center justify-between">
+      <p class="text-sm font-medium opacity-60">{{ t("This month", "本月") }}</p>
+      <a href="/expenses" class="text-sm font-medium inline-flex items-center gap-1 opacity-60 hover:opacity-100">{{ t("Details", "详情") }}{{ icon("arrow-up-right", "w-4 h-4") }}</a>
+    </div>
+    {% if summary.error %}
+    <p class="num text-[44px] lg:text-[56px] font-semibold tracking-tighter leading-none mt-3">RM 0.00</p>
+    <p class="mt-4 text-sm opacity-60">{{ t("Nothing logged yet this month", "本月还没有记录") }}</p>
+    {% else %}
+    <p class="num text-[44px] lg:text-[56px] font-semibold tracking-tighter leading-none mt-3">{{ summary.grand_total|money }}</p>
+    {% set mom = summary.month_over_month %}
+    {% if mom %}
+    <div class="inline-flex items-center gap-1.5 mt-4 px-3 py-1.5 rounded-lg text-[13px] font-semibold {{ 'bg-[rgba(46,196,182,.18)] text-[#5ee3d6]' if (mom.pct or 0) <= 0 else 'bg-[rgba(230,57,70,.24)] text-[#ff9aa3]' }}">
+      {{ icon("trending-down" if (mom.pct or 0) <= 0 else "trending-up", "w-4 h-4") }}
+      <span>{{ "%.1f"|format(mom.pct|abs) }}% {{ t("less than last month" if (mom.pct or 0) <= 0 else "more than last month", "比上月少" if (mom.pct or 0) <= 0 else "比上月多") }}</span>
+    </div>
+    {% endif %}
+    {% if spark %}
+    <svg viewBox="0 0 300 56" class="w-full h-14 mt-6" preserveAspectRatio="none" role="img" aria-label="Daily spending this month">
+      <polyline fill="none" stroke="#2ec4b6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="{{ spark }}"/>
+    </svg>
+    {% endif %}
+    {% endif %}
+  </section>
+
+  <div class="grid grid-cols-2 lg:grid-cols-1 gap-4">
+    <section class="card p-5">
+      <p class="text-sm font-medium text-mute">{{ t("Today", "今天") }}</p>
+      <p class="stat-value">{{ today.total|money }}</p>
+      <div class="mt-2 flex items-center gap-2">{{ status_pill(today.status) }}<a href="/expenses/day/{{ today.date }}" class="text-[13px] font-medium text-teal-ink">{{ t("Add", "记账") }}</a></div>
+    </section>
+    <section class="card p-5">
+      <p class="text-sm font-medium text-mute">{{ t("Daily average", "日均") }}</p>
+      <p class="stat-value">{{ (summary.avg_daily if not summary.error else 0)|money }}</p>
+      <p class="text-[13px] mt-2 text-mute">{{ summary.days_logged if not summary.error else 0 }} {{ t("days logged", "天有记录") }}</p>
+    </section>
+  </div>
+</div>
+
+<div class="grid lg:grid-cols-3 gap-4 mt-4">
+  <section class="card lg:col-span-2">
+    <div class="flex items-center justify-between px-5 pt-5 pb-2">
+      <h2 class="h2">{{ t("Coming up", "即将提醒") }}</h2>
+      <a href="/reminders" class="text-sm font-medium text-teal-ink">{{ t("See all", "全部") }}</a>
+    </div>
+    {% if upcoming %}
+    <ul class="p-2">
+      {% for r in upcoming %}
+      <li class="row flex items-center gap-4 px-3 py-3">
+        <span class="list-icon {{ 'list-icon-teal' if r.channel == 'whatsapp' }}">{{ icon("message-circle" if r.channel == "whatsapp" else ("repeat" if r.kind == "weekly" else "calendar")) }}</span>
+        <div class="min-w-0 flex-1"><p class="font-semibold truncate">{{ r.message }}</p>
+          <p class="text-[13px] text-mute truncate">{{ r.when.strftime("%a %d %b") }} · {% if r.channel == "whatsapp" %}WhatsApp → {{ r.recipient_label }}{% else %}Telegram{% endif %}</p></div>
+        <span class="num text-sm font-medium text-soft">{{ r.when.strftime("%H:%M") }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="px-5 pb-5 text-mute">{{ t("No reminders coming up.", "没有即将到来的提醒。") }}</p>{% endif %}
+  </section>
+
+  {% if wa %}
+  <section class="card p-5 flex flex-col">
+    <div class="flex items-center justify-between"><h2 class="h2">WhatsApp</h2>
+      {% if wa.state == "WORKING" %}<span class="pill pill-ok"><span class="w-1.5 h-1.5 rounded-full bg-teal"></span>{{ t("Connected", "已连接") }}</span>
+      {% elif wa.state == "NOT_SET_UP" %}<span class="pill pill-none">{{ t("Not set up", "未设置") }}</span>
+      {% elif wa.state == "UNREACHABLE" %}<span class="pill pill-bad">{{ t("Unreachable", "连不上") }}</span>
+      {% elif wa.state in ("SCAN_QR_CODE", "NOT_CREATED") %}<span class="pill pill-bad">{{ t("Logged out", "已登出") }}</span>
+      {% else %}<span class="pill pill-warn">{{ wa.state }}</span>{% endif %}</div>
+    {% if wa.state == "WORKING" %}<p class="num mt-4 font-medium">+{{ wa.number }}</p>{% endif %}
+    <p class="text-[13px] mt-1 text-mute">{{ t("The dedicated number that sends your reminders", "发送提醒用的专用号码") }}</p>
+    <a href="/whatsapp" class="btn btn-ghost mt-5 w-full">{{ icon("qr-code", "w-4 h-4") }}{{ t("Manage connection", "管理连接") }}</a>
+  </section>
+  {% endif %}
+</div>
+
+{% if recent %}
+<section class="card mt-4">
+  <div class="flex items-center justify-between px-5 pt-5 pb-2"><h2 class="h2">{{ t("Recent days", "最近记录") }}</h2><a href="/expenses" class="text-sm font-medium text-teal-ink">{{ t("See all", "全部") }}</a></div>
+  <ul class="p-2">
+    {% for d in recent %}
+    <li><a href="/expenses/day/{{ d.date }}" class="row flex items-center gap-4 px-3 py-3">{{ date_tile(d.date) }}
+      <div class="flex-1 min-w-0"><p class="font-medium truncate">{{ d.remarks or "—" }}</p></div>
+      <div class="text-right"><p class="num font-semibold">{{ d.total|money }}</p>{{ status_pill(d.status) }}</div></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

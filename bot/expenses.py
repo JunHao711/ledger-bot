@@ -15,7 +15,7 @@ from bot.guide import GUIDE_MENU_TEXT, GUIDE_TOPICS, guide_menu_keyboard, back_t
 from bot.reminders import propose_once, propose_weekly, recipient_for
 from config import ADMIN_TELEGRAM_ID
 from core import expense_store as store
-from core import llm
+from core import llm, settings
 from core.llm import parse_expense, switch_model, LLMUnavailable
 from core.users import is_approved
 
@@ -220,6 +220,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if telegram_id != ADMIN_TELEGRAM_ID:
             return
         new_model = data[len("model_select_"):]
+        if new_model not in settings.AVAILABLE_MODELS:
+            return
         switch_model(new_model)
         await query.edit_message_text(f"✅ Switched to: {new_model}")
         return

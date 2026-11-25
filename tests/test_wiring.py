@@ -15,7 +15,7 @@ EXPECTED_COMMANDS = [
     "start", "users", "approve", "reject", "guide", "status", "addrecurring", "listrecurring",
     "delrecurring", "setrecurringtime", "model", "undo", "remind", "listreminders", "reminders", "delreminder",
     "addweekly", "listweekly", "delweekly", "linkwhatsapp", "remindwa", "addweeklywa",
-    "addcontact", "contacts", "delcontact", "groups", "addgroup",
+    "addcontact", "contacts", "delcontact", "groups", "addgroup", "weblogin", "weblogout",
 ]
 
 
@@ -57,6 +57,8 @@ class Wiring(unittest.TestCase):
         jq = self.app.job_queue
         [tick] = jq.get_jobs_by_name("reminder_tick")                          # ONE job serves every reminder
         self.assertEqual(tick.job.trigger.interval.total_seconds(), 60)
+        [tasks] = jq.get_jobs_by_name("bot_tasks")                              # the website's mailbox
+        self.assertEqual(tasks.trigger.interval.total_seconds(), 10)
         [health] = jq.get_jobs_by_name("whatsapp_health")                       # one connection check for WhatsApp
         self.assertEqual(health.trigger.interval.total_seconds(), 300)
         self.assertEqual(len(jq.get_jobs_by_name("daily_reminders")), 0)       # the old daily job is gone

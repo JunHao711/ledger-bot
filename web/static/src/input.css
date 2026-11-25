@@ -1,0 +1,161 @@
+/* Source of web/static/tailwind.css. Rebuild after changing a template or this file:
+     tools/tailwindcss.exe -c tailwind.config.js -i web/static/src/input.css -o web/static/tailwind.css --minify
+   (the built file is committed, so the server needs no build step). No inline styles anywhere: the CSP forbids them. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "Inter";
+  src: url("/static/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ── design tokens: cream light theme, charcoal dark theme (class "dark" on <html>, set by /static/theme.js) ───────── */
+:root {
+  --canvas: #f6f3ec;
+  --surface: #ffffff;
+  --raised: #fbf9f4;
+  --ink: #141a16;
+  --soft: #3f4a45;
+  --mute: #6f7c76;
+  --line: #e7e2d7;
+  --teal: #2ec4b6;
+  --teal-ink: #0b7f75;
+  --teal-bg: #e1f5f2;
+  --coral: #e63946;
+  --coral-ink: #c42d39;
+  --coral-bg: #fdecee;
+  --amber-ink: #8a5a00;
+  --amber-bg: #fbf0d6;
+  --hero: #141a16;
+  --hero-ink: #f3f1ea;
+  --hero-mute: rgba(243, 241, 234, .62);
+  --nav: #2a3630;
+  --shadow: 0 1px 2px rgba(20, 26, 22, .04), 0 12px 28px -14px rgba(20, 26, 22, .14);
+  --c-bar: #141a16;
+}
+.dark {
+  --canvas: #0d120f;
+  --surface: #161d18;
+  --raised: #1b2420;
+  --ink: #f1efe8;
+  --soft: #c2ccc6;
+  --mute: #8f9d96;
+  --line: #26312a;
+  --teal-ink: #46d9cb;
+  --teal-bg: rgba(46, 196, 182, .14);
+  --coral-ink: #ff7b86;
+  --coral-bg: rgba(230, 57, 70, .16);
+  --amber-ink: #f3c25b;
+  --amber-bg: rgba(243, 194, 91, .14);
+  --hero: #1f2a24;
+  --hero-ink: #f1efe8;
+  --nav: #26332c;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 28px -14px rgba(0, 0, 0, .6);
+  --c-bar: #d9d6cc;
+}
+html { color-scheme: light; }
+html.dark { color-scheme: dark; }
+[hidden] { display: none !important; }
+
+/* language: one page in English, Chinese, or both (the switch only sets data-lang on <html>) */
+html[data-lang="en"] .zh { display: none; }
+html[data-lang="zh"] .en { display: none; }
+html[data-lang="both"] .zh { margin-left: .4em; color: var(--mute); font-weight: 400; font-size: .88em; word-break: keep-all; }
+html[data-lang="both"] .btn-primary .zh, html[data-lang="both"] .bottombar .zh, html[data-lang="both"] .bg-hero .zh { color: inherit; opacity: .75; }
+html[data-lang="both"] .bottombar .zh { display: block; margin-left: 0; }
+
+@layer base {
+  body { @apply bg-canvas text-ink font-sans antialiased; letter-spacing: -0.011em; }
+  h1, h2, h3 { letter-spacing: -0.02em; }
+  a { color: inherit; }
+  button { cursor: pointer; }
+  input[type="date"], input[type="time"] { min-height: 46px; }
+  :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+}
+
+@layer components {
+  .card { @apply bg-surface border border-line rounded-[20px]; box-shadow: var(--shadow); }
+  .tint { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .tint-strong { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .page { @apply max-w-5xl mx-auto px-5 lg:px-10 pt-6 lg:pt-12 pb-32 lg:pb-12; }
+  .eyebrow { @apply text-sm font-medium text-mute; }
+  .h1 { @apply text-[30px] lg:text-[36px] font-semibold tracking-tight leading-tight; }
+  .h2 { @apply text-[17px] font-semibold tracking-tight; }
+  .section-label { @apply text-xs font-semibold uppercase tracking-wider text-mute mb-2 px-1; }
+  .num { font-variant-numeric: tabular-nums; }
+  .stat-value { @apply text-[22px] sm:text-[28px] whitespace-nowrap font-semibold tracking-tight mt-1 num; }
+
+  .btn { @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-[18px] rounded-xl font-semibold text-sm transition; }
+  .btn:active { transform: scale(.98); }
+  .btn-primary { @apply bg-coral text-white hover:bg-[#d12f3c]; }
+  .btn-ghost { @apply bg-surface text-ink border border-line hover:bg-raised; }
+  .btn-danger { @apply bg-coral-bg text-coral-ink hover:opacity-80; }
+  .btn-sm { @apply min-h-[36px] px-3 text-[13px]; }
+  .icon-btn { @apply w-10 h-10 rounded-xl grid place-items-center text-mute hover:text-ink hover:bg-raised; }
+
+  .field { @apply w-full min-h-[46px] px-3.5 rounded-xl border border-line bg-surface text-ink text-[15px] outline-none placeholder:text-mute; }
+  .field:focus { border-color: var(--teal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal) 25%, transparent); }
+  textarea.field { @apply py-3; }
+  select.field { @apply pr-8; }
+  .label { @apply block text-[13px] font-semibold text-soft mb-1.5; }
+  .hint { @apply text-[13px] text-mute; }
+
+  .pill { @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold leading-[18px] whitespace-nowrap; }
+  .pill-none { background: color-mix(in srgb, var(--ink) 7%, transparent); @apply text-mute; }
+  .pill-low, .pill-ok { @apply bg-teal-bg text-teal-ink; }
+  .pill-medium, .pill-warn { @apply bg-amber-bg text-amber-ink; }
+  .pill-high, .pill-bad { @apply bg-coral-bg text-coral-ink; }
+
+  /* segmented control: buttons with aria-pressed (theme, language) or radio inputs inside labels (forms) */
+  .seg { @apply inline-flex p-[3px] gap-0.5 rounded-xl; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .seg > button, .seg > label > span { @apply whitespace-nowrap inline-flex items-center justify-center gap-1.5 px-3 min-h-[32px] rounded-[9px] text-[13px] font-medium text-mute cursor-pointer; }
+  .seg > button[aria-pressed="true"] { @apply bg-surface text-ink; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .seg > label > input:checked + span { @apply bg-surface text-ink; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .seg > label > input:focus-visible + span { outline: 2px solid var(--teal); }
+  .seg > a { @apply inline-flex items-center justify-center px-3 min-h-[32px] rounded-[9px] text-[13px] font-medium text-mute; }
+  .seg > a[aria-current="true"] { @apply bg-surface text-ink; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+
+  /* chips: a checkbox or radio hidden behind a label */
+  .chip > span { @apply inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-full text-[13px] font-medium border border-line bg-surface text-soft cursor-pointer select-none; }
+  .chip > input:checked + span { background: var(--ink); color: var(--canvas); border-color: var(--ink); }
+  .chip > input:focus-visible + span { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+  .navlink { @apply flex items-center gap-3 px-3 py-2.5 rounded-xl text-soft font-medium text-[15px] transition; }
+  .navlink:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .navlink[aria-current="page"] { @apply bg-surface text-ink font-semibold; box-shadow: var(--shadow); }
+  .navlink[aria-current="page"] svg { color: var(--teal-ink); }
+
+  .row { @apply transition rounded-xl; }
+  a.row:hover, .row:hover { background: var(--raised); }
+  .list-icon { @apply w-11 h-11 rounded-xl grid place-items-center shrink-0 tint; }
+  .list-icon-teal { @apply bg-teal-bg text-teal-ink; background: var(--teal-bg); }
+
+  .flash { @apply rounded-xl px-4 py-3 text-sm font-medium mb-4; }
+  .flash-ok { @apply bg-teal-bg text-teal-ink; }
+  .flash-bad { @apply bg-coral-bg text-coral-ink; }
+  .flash-warn { @apply bg-amber-bg text-amber-ink; }
+
+  .empty { @apply rounded-[20px] border border-dashed border-line text-mute text-center py-10 px-4 text-sm; }
+
+  .bar-wrap { @apply relative h-56; }
+  .bar-wrap.tall { @apply h-72; }
+  .qr { @apply block mx-auto bg-white p-2 rounded-xl w-72 max-w-full; }
+
+  /* phone bottom bar and the quick-add dialog */
+  .bottombar { @apply lg:hidden fixed left-1/2 -translate-x-1/2 bottom-5 z-40 h-16 w-[calc(100%-2rem)] max-w-sm rounded-[22px] flex items-center justify-around px-3; background: var(--nav); box-shadow: 0 18px 40px -12px rgba(0,0,0,.35); }
+  .bottombar a { @apply flex flex-col items-center gap-0.5 min-w-[52px] py-1 text-white opacity-50; }
+  .bottombar a[aria-current="page"] { @apply opacity-100; }
+  .fab { @apply -mt-9 w-14 h-14 rounded-2xl grid place-items-center text-white bg-coral; border: 4px solid var(--nav); box-shadow: 0 10px 24px -8px rgba(230,57,70,.6); }
+  dialog.sheet { @apply bg-surface text-ink border border-line rounded-[24px] p-5 w-[min(26rem,calc(100%-2rem))] m-auto; box-shadow: var(--shadow); }
+  dialog.sheet::backdrop { background: rgba(10, 14, 12, .5); }
+  @media (max-width: 1023px) { dialog.sheet { margin-bottom: 1.25rem; } }
+  .sheet-link { @apply flex items-center gap-4 p-4 rounded-2xl border border-line hover:bg-raised; }
+
+  .bubble { @apply rounded-2xl rounded-tl-md px-4 py-3 text-[15px] leading-relaxed bg-surface border border-line whitespace-pre-wrap break-words; }
+}
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

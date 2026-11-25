@@ -1,0 +1,39 @@
+{# One panel: who is linked and the state, the QR code while it is waiting to be scanned, and how to unlink the number to link
+   another. HTMX replaces it every few seconds until the number is connected (then it has no hx-get any more, so it stops). #}
+<article id="wa-panel" class="card p-6" {% if wa.state != "WORKING" and wa.state != "NOT_SET_UP" %}hx-get="/whatsapp/panel" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
+  {% if wa.state == "WORKING" %}
+    <div class="flex items-center justify-between"><span class="pill pill-ok"><span class="w-1.5 h-1.5 rounded-full bg-teal"></span>{{ t("Connected", "已连接") }}</span><span class="text-[13px] text-mute">WORKING</span></div>
+    <p class="num text-2xl font-semibold tracking-tight mt-4">+{{ wa.number }}</p>
+    {% if wa.name %}<p class="text-soft">{{ wa.name }}</p>{% endif %}
+    <p class="text-[13px] text-mute mt-3">{{ t("This number sends your WhatsApp reminders.", "这个号码负责发送你的 WhatsApp 提醒。") }}</p>
+    <details class="mt-5">
+      <summary class="btn btn-ghost btn-sm cursor-pointer list-none">{{ icon("log-out", "w-4 h-4") }}{{ t("Disconnect / link another number", "断开 / 换一个号码") }}</summary>
+      <div class="mt-3 p-4 rounded-xl bg-amber-bg text-amber-ink text-sm flex flex-col gap-3">
+        <p>{{ t("The number is logged out and a QR code appears here for the next one. Until a number is linked again, WhatsApp reminders cannot be sent.", "这个号码会被登出，这里会出现二维码，供下一个号码扫描。在重新连接之前，WhatsApp 提醒发不出去。") }}
+          {% if wa.waiting %}<strong>{{ wa.waiting }} {{ t("WhatsApp reminder(s) are still waiting.", "个 WhatsApp 提醒还在等待发送。") }}</strong>{% endif %}</p>
+        <form method="post" action="/whatsapp/disconnect" hx-post="/whatsapp/disconnect" hx-target="#wa-panel" hx-swap="outerHTML">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn btn-danger btn-sm">{{ t("Yes, disconnect", "确认断开") }}</button></form>
+      </div>
+    </details>
+  {% elif wa.state == "NOT_SET_UP" %}
+    <p><span class="pill pill-none">{{ t("Not set up", "未设置") }}</span></p>
+    <p class="mt-4">{{ t("WhatsApp is not set up on this server yet.", "这台服务器还没有设置 WhatsApp。") }}</p>
+  {% elif wa.state == "UNREACHABLE" %}
+    <p><span class="pill pill-bad">{{ t("Unreachable", "连不上") }}</span></p>
+    <p class="mt-4">{{ wa.error }}</p>
+    <p class="text-[13px] text-mute mt-2">{{ t("The WhatsApp container may be restarting. This page retries by itself.", "WhatsApp 容器可能正在重启，页面会自动重试。") }}</p>
+  {% elif wa.state == "SCAN_QR_CODE" %}
+    <p><span class="pill pill-warn">{{ t("Waiting for a scan", "等待扫码") }}</span></p>
+    <img class="qr mt-5" src="/whatsapp/qr.png?t={{ stamp }}" width="288" height="288" alt="WhatsApp QR code">
+    <p class="mt-5">{{ t("On the phone of the number you want to use: WhatsApp → Settings → Linked devices → Link a device, then scan this code.", "请用你要使用的号码的手机扫描：WhatsApp → 设置 → 关联设备 → 关联设备。二维码会自动更新。") }}</p>
+  {% else %}
+    <p><span class="pill pill-warn">{{ wa.state }}</span></p>
+    {% if wa.state in ("NOT_CREATED", "STOPPED", "FAILED") %}
+    <p class="mt-4">{{ t("Not connected. Press the button to start linking.", "未连接，按下按钮开始连接。") }}</p>
+    <form method="post" action="/whatsapp/connect" hx-post="/whatsapp/connect" hx-target="#wa-panel" hx-swap="outerHTML" class="mt-4">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btn btn-primary">{{ t("Connect", "连接") }}</button></form>
+    {% else %}
+    <p class="mt-4 text-mute">{{ t("Starting… this page updates by itself.", "正在启动，页面会自动更新。") }}</p>
+    {% endif %}
+  {% endif %}
+</article>

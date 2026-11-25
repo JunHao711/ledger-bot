@@ -25,6 +25,11 @@ class WhatsAppError(Exception):
     """WAHA could not be reached or refused the request."""
 
 
+NOT_CONFIGURED_TEXT = "⚠️ WhatsApp is not set up on this server yet.\n这台服务器还没有设置 WhatsApp。"
+NOT_LINKED_TEXT = ("⚠️ WhatsApp is not linked yet. Link it first (the WhatsApp page, or /linkwhatsapp in Telegram).\n"
+                   "WhatsApp 还没有连接，请先连接（网站的 WhatsApp 页面，或 Telegram 的 /linkwhatsapp）。")
+
+
 class NotConfigured(WhatsAppError):
     """WAHA_URL / WAHA_API_KEY are not set."""
 
@@ -87,6 +92,15 @@ def ensure_started() -> dict:
         return current
     if code not in (200, 201):
         raise WhatsAppError(f"could not start the WhatsApp session (HTTP {code})")
+    return status()
+
+
+def logout() -> dict:
+    """Unlink the current number (WAHA forgets the login and restarts the session, which then shows a QR code for the next
+    number). Returns status(). Reminders that are still waiting fail until a number is linked again."""
+    code, _ = _call("POST", f"/api/sessions/{SESSION}/logout")
+    if code not in (200, 201, 404):                   # 404 = there was no session to log out
+        raise WhatsAppError(f"could not disconnect (HTTP {code})")
     return status()
 
 
