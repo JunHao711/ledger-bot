@@ -73,7 +73,10 @@ html[data-lang="both"] .bottombar .zh { display: block; margin-left: 0; }
   h1, h2, h3 { letter-spacing: -0.02em; }
   a { color: inherit; }
   button { cursor: pointer; }
-  input[type="date"], input[type="time"] { min-height: 46px; }
+  /* iPhone Safari gives native date/time boxes a width of their own and ignores ours (they overlapped each other):
+     drop the native look so they obey the layout, and keep an empty one the same height as a filled one */
+  input[type="date"], input[type="time"], input[type="month"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; min-height: 46px; }
+  input::-webkit-date-and-time-value { margin: 0; min-height: 1.5em; text-align: left; }
   :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 }
 
