@@ -18,7 +18,7 @@ from bot.recurring import (
 )
 from bot.reminders import (
     remind, remind_wa, show_reminders, del_reminder, add_weekly, add_weekly_wa, list_weekly, del_weekly,
-    handle_reminder_callback, reminder_tick
+    add_monthly, add_monthly_wa, handle_reminder_callback, reminder_tick
 )
 from bot.common import on_error
 from config import TELEGRAM_BOT_TOKEN
@@ -48,6 +48,8 @@ COMMANDS = [
     ("linkwhatsapp", link_whatsapp),
     ("remindwa", remind_wa),
     ("addweeklywa", add_weekly_wa),
+    ("addmonthly", add_monthly),
+    ("addmonthlywa", add_monthly_wa),
     ("addcontact", add_contact),
     ("contacts", list_contacts),
     ("delcontact", del_contact),

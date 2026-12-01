@@ -71,7 +71,7 @@ Time awareness rules:
 Return ONLY a JSON object. No explanation, no markdown, no extra text.
 
 {{
-  "intent": "log" | "query" | "edit" | "delete" | "monthly_query" | "chat" | "reminder" | "recurring_reminder",
+  "intent": "log" | "query" | "edit" | "delete" | "monthly_query" | "chat" | "reminder" | "recurring_reminder" | "monthly_reminder",
   "target_date": "YYYY-MM-DD",
   "month": "YYYY-MM",
   "breakfast": number or null,
@@ -86,6 +86,7 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
   "reminder_description": "string" or null,
   "reminder_date": "YYYY-MM-DD" or null,
   "reminder_weekdays": array of ints (0=Mon..6=Sun) or null,
+  "reminder_month_day": int (1-31) or null,
   "reminder_time": "HH:MM" (24h, MYT) or null,
   "reminder_lead_days": array of ints or null,
   "reminder_channel": "whatsapp" or null,
@@ -121,10 +122,17 @@ Return ONLY a JSON object. No explanation, no markdown, no extra text.
                     and reminder_time (HH:MM 24h MYT).
                     For every intent other than "reminder" and "recurring_reminder", reminder_weekdays and
                     reminder_time are null.
-  reminder_channel (only for "reminder" and "recurring_reminder"): "whatsapp" ONLY when the user explicitly asks to be
+- "monthly_reminder" = user wants a reminder that repeats EVERY MONTH on one day of the month
+                    ("每个月5号提醒我交房租", "remind me on the 15th of every month to pay the card",
+                    "每月月底提醒我对账"). Not "monthly_query" (that asks about spending).
+                    Set reminder_description, reminder_month_day (1-31; "月底" / "last day of the month" = 31),
+                    reminder_time ONLY if the user gave a time of day, otherwise null, and reminder_lead_days ONLY
+                    if the user asked to be reminded in advance (any number of days up to 31, e.g. 14 or 30; add 0 if
+                    they also want the day itself), otherwise null. For every other intent reminder_month_day is null.
+  reminder_channel (only for "reminder", "recurring_reminder" and "monthly_reminder"): "whatsapp" ONLY when the user explicitly asks to be
                     reminded ON WhatsApp ("WhatsApp提醒我...", "remind me on WhatsApp ...", "用whatsapp提醒我...").
                     In every other case null (the reminder then goes to Telegram). For every other intent null.
-  reminder_recipient (only for "reminder" and "recurring_reminder"): when the user asks to remind SOMEONE ELSE or a GROUP
+  reminder_recipient (only for "reminder", "recurring_reminder" and "monthly_reminder"): when the user asks to remind SOMEONE ELSE or a GROUP
                     ("提醒Mom明天下午2点开会", "remind Dad on WhatsApp to call the bank", "每周一早上8点提醒家人群交报告"),
                     the name EXACTLY as the user wrote it ("Mom", "Dad", "家人群"). Copy a phone number the same way if the
                     user wrote one instead of a name. It is only the recipient: reminder_description is still just the thing
@@ -269,6 +277,15 @@ Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{curren
 
 Input: "remind me on WhatsApp every Monday at 8am to submit the report"
 Output: {{"intent":"recurring_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"submit the report","reminder_date":null,"reminder_weekdays":[0],"reminder_time":"08:00","reminder_channel":"whatsapp"}}
+
+Input: "每个月5号提醒我交房租"
+Output: {{"intent":"monthly_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交房租","reminder_date":null,"reminder_month_day":5,"reminder_time":null,"reminder_lead_days":null}}
+
+Input: "每月20号提醒Mom交保险，提前14天和3天，当天也要"
+Output: {{"intent":"monthly_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"交保险","reminder_date":null,"reminder_month_day":20,"reminder_time":null,"reminder_lead_days":[14,3,0],"reminder_channel":"whatsapp","reminder_recipient":"Mom"}}
+
+Input: "remind me on the 15th of every month at 10am to pay the credit card, 7 days before"
+Output: {{"intent":"monthly_reminder","target_date":"{today}","month":"{current_month}","breakfast":null,"lunch":null,"dinner":null,"other":null,"remarks":null,"edit_field":null,"edit_value":null,"delete_scope":null,"chat_reply":null,"reminder_description":"pay the credit card","reminder_date":null,"reminder_month_day":15,"reminder_time":"10:00","reminder_lead_days":[7]}}
 
 """
 

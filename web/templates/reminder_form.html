@@ -10,21 +10,28 @@
   <form method="post" action="/reminders/new" class="card p-5 lg:p-7 lg:col-span-3 flex flex-col gap-6" data-preview-form data-kind="{{ kind }}">
     {{ csrf_field(csrf) }}
     <input type="hidden" name="kind" value="{{ kind }}">
-    <div class="seg self-start"><a href="/reminders/new?kind=once" {% if kind == "once" %}aria-current="true"{% endif %}>{{ t("One-off", "一次性") }}</a><a href="/reminders/new?kind=weekly" {% if kind == "weekly" %}aria-current="true"{% endif %}>{{ t("Weekly", "每周") }}</a></div>
+    <div class="seg self-start"><a href="/reminders/new?kind=once" {% if kind == "once" %}aria-current="true"{% endif %}>{{ t("One-off", "一次性") }}</a><a href="/reminders/new?kind=weekly" {% if kind == "weekly" %}aria-current="true"{% endif %}>{{ t("Weekly", "每周") }}</a><a href="/reminders/new?kind=monthly" {% if kind == "monthly" %}aria-current="true"{% endif %}>{{ t("Monthly", "每月") }}</a></div>
 
     <div><label class="label" for="f-message">{{ t("Message", "内容") }}</label>
       <textarea id="f-message" class="field" name="message" rows="5" required maxlength="3000" data-tabs placeholder="pay rent">{{ values.message or '' }}</textarea>
       <p class="hint mt-1.5">{{ t("Line breaks, spaces and tabs are kept exactly as you type them. Tab inserts a tab; press Esc, then Tab, to move to the next field.", "换行、空格和 Tab 都会原样保留。按 Tab 是插入制表符；先按 Esc 再按 Tab 才会跳到下一个栏位。") }}</p></div>
 
-    {% if kind == "once" %}
+    {% if kind != "weekly" %}
     <div class="grid grid-cols-2 gap-3">
+      {% if kind == "once" %}
       <div><label class="label" for="f-date">{{ t("Date", "日期") }}</label><input id="f-date" class="field" type="date" name="when_date" required min="{{ today }}" value="{{ values.date or '' }}"></div>
+      {% else %}
+      <div><label class="label" for="f-month-day">{{ t("Day of month", "每月几号") }}</label><input id="f-month-day" class="field" type="number" name="month_day" required min="1" max="31" inputmode="numeric" placeholder="5" value="{{ values.month_day or '' }}"></div>
+      {% endif %}
       <div><label class="label" for="f-time">{{ t("Time", "时间") }}</label><input id="f-time" class="field" type="time" name="when_time" required value="{{ values.time or '09:00' }}"></div>
     </div>
     <fieldset><legend class="label">{{ t("Also remind me", "提前提醒") }}</legend>
       <div class="flex flex-wrap gap-2">
         {% for n, en, zh in leads %}<label class="chip"><input class="sr-only" type="checkbox" name="lead" value="{{ n }}" {% if n|string in checked_leads %}checked{% endif %}><span>{{ t(en, zh) }}</span></label>{% endfor %}
-      </div></fieldset>
+      </div>
+      <label class="label mt-3" for="f-lead-custom">{{ t("Other days before (optional)", "自定义提前天数（可不填）") }}</label>
+      <input id="f-lead-custom" class="field" type="text" name="lead_custom" maxlength="60" placeholder="14, 30" value="{{ values.lead_custom or '' }}">
+      <p class="hint mt-1.5">{% if kind == "monthly" %}{{ t("Up to 31 days; separate several with a comma. A month without the chosen day uses its last day.", "最多 31 天，多个用逗号分开。没有这一天的月份改在最后一天提醒。") }}{% else %}{{ t("Up to 365 days; separate several with a comma.", "最多 365 天，多个用逗号分开。") }}{% endif %}</p></fieldset>
     {% else %}
     <div><label class="label" for="f-time">{{ t("Time", "时间") }}</label><input id="f-time" class="field !w-40" type="time" name="when_time" required value="{{ values.time or '09:00' }}"></div>
     <fieldset><legend class="label">{{ t("Days", "星期") }}</legend>

@@ -27,7 +27,7 @@ HOURLY_CAP = {"whatsapp": 30}
 CAP_WAIT = timedelta(minutes=5)
 
 RULE_COLUMNS = ("id, telegram_id, kind, message, channel, recipient, prefix, time_of_day, once_date, weekdays, lunar_days, "
-                "lead_days, next_fire_at, last_fired_at, created_at")
+                "month_day, lead_days, next_fire_at, last_fired_at, created_at")
 
 
 @dataclass

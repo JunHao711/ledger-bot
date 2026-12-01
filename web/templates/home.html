@@ -58,7 +58,7 @@
     <ul class="p-2">
       {% for r in upcoming %}
       <li class="row flex items-center gap-4 px-3 py-3">
-        <span class="list-icon {{ 'list-icon-teal' if r.channel == 'whatsapp' }}">{{ icon("message-circle" if r.channel == "whatsapp" else ("repeat" if r.kind == "weekly" else "calendar")) }}</span>
+        <span class="list-icon {{ 'list-icon-teal' if r.channel == 'whatsapp' }}">{{ icon("message-circle" if r.channel == "whatsapp" else ("repeat" if r.kind == "weekly" or r.kind == "monthly" else "calendar")) }}</span>
         <div class="min-w-0 flex-1"><p class="font-semibold truncate">{{ r.message }}</p>
           <p class="text-[13px] text-mute truncate">{{ r.when.strftime("%a %d %b") }} · {% if r.channel == "whatsapp" %}WhatsApp → {{ r.recipient_label }}{% else %}Telegram{% endif %}</p></div>
         <span class="num text-sm font-medium text-soft">{{ r.when.strftime("%H:%M") }}</span>

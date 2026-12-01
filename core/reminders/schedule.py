@@ -3,6 +3,7 @@
 All times are Malaysia time (UTC+8; Malaysia has no daylight saving, so a fixed offset is exact and needs no
 timezone database). A "rule" is a dict with the columns of the reminder_rules table.
 """
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -21,6 +22,7 @@ _LUNAR_NAMES = [
 class Fire:
     at: datetime         # the moment to send (timezone-aware)
     event_date: date     # the day the reminder is about: the due date, the lunar day, or the day itself (weekly)
+    also: tuple = ()     # monthly only: further days this same message is about
 
     @property
     def days_left(self) -> int:
@@ -34,6 +36,11 @@ def lunar_day(d: date) -> int:
 def lunar_name(n: int) -> str:
     """1 -> 初一, 15 -> 十五"""
     return _LUNAR_NAMES[n - 1]
+
+
+def month_date(year: int, month: int, day: int) -> date:
+    """Day `day` of that month, or the month's last day when it has no such day (31 in February -> 28 or 29)."""
+    return date(year, month, min(day, monthrange(year, month)[1]))
 
 
 def _at(day: date, t: time) -> datetime:
@@ -76,6 +83,17 @@ def next_fire(rule: dict, after: datetime):
                         best = Fire(at, event)
         return best
 
+    if kind == "monthly":
+        later = []
+        for ahead in range(4):  # lead days are at most 31, so the next message is about a day at most 3 months from now
+            year, month = divmod(start.year * 12 + start.month - 1 + ahead, 12)
+            event = month_date(year, month + 1, rule["month_day"])
+            later += [(at, event) for at in (_at(event - timedelta(days=lead), t) for lead in leads) if at > after]
+        at = min(moment for moment, _ in later)
+        # "30 days before next month's day" can be the very same moment as "this month's day": one message names both
+        events = sorted(event for moment, event in later if moment == at)
+        return Fire(at, events[0], tuple(events[1:]))
+
     raise ValueError(f"unknown reminder kind: {kind}")
 
 
@@ -100,10 +118,11 @@ def render(rule: dict, fire: Fire) -> str:
     kind = rule["kind"]
     if kind == "weekly":
         return _opening(rule, "⏰", rule["message"])
-    if kind == "once":
+    if kind in ("once", "monthly"):
         hhmm = rule["time_of_day"].strftime("%H:%M")
-        return (f"{_opening(rule, '⏰ 提醒 / Reminder:', rule['message'])}\n"
-                f"📅 {fire.event_date.isoformat()} {hhmm} — {_when(fire.days_left)}")
+        sent_on = fire.at.astimezone(MYT).date()
+        dates = [f"📅 {day.isoformat()} {hhmm} — {_when((day - sent_on).days)}" for day in (fire.event_date, *fire.also)]
+        return "\n".join([_opening(rule, "⏰ 提醒 / Reminder:", rule["message"]), *dates])
     n = lunar_day(fire.event_date)
     icon = "🌕" if n == 15 else "🏮"
     text = f"{icon} 提醒 / Reminder: 农历{lunar_name(n)} {_when(fire.days_left)} ({fire.event_date.isoformat()})"

@@ -37,7 +37,7 @@ def export_expenses(month: str = "", who: Who = Depends(auth)):
 def export_reminders(who: Who = Depends(auth)):
     rows = []
     for r in service.list_for(who.telegram_id):
-        when = (r["once_date"].isoformat() if r["kind"] == "once" else
+        when = (r["once_date"].isoformat() if r["kind"] == "once" else str(r["month_day"]) if r["kind"] == "monthly" else
                 ",".join(str(d) for d in (r["weekdays"] or r["lunar_days"] or [])))
         rows.append([r["kind"], r["message"], when, r["time_of_day"].strftime("%H:%M"), r["channel"], r["recipient_label"] or "",
                      "" if r["prefix"] is None else r["prefix"], r["next_fire_at"].isoformat() if r["next_fire_at"] else ""])

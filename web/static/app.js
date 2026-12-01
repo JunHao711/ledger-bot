@@ -115,11 +115,24 @@
       var prefix = mode === "none" ? "" : (mode === "custom" ? value("prefix_text").trim() : defaults);
       document.getElementById("pv-first").textContent = prefix ? prefix + " " + message : message;
       var second = "";
-      if (!weekly && value("when_date")) {
-        var day = new Date(value("when_date") + "T00:00:00"), now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      var now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate()), at = value("when_time") || "09:00";
+      var day = !weekly && value("when_date") ? new Date(value("when_date") + "T00:00:00") : null;
+      var monthDay = parseInt(value("month_day"), 10);
+      if (form.dataset.kind === "monthly" && monthDay >= 1 && monthDay <= 31) {
+        // the next time that day comes round (a shorter month: its last day)
+        var inMonth = function (ahead) {
+          var last = new Date(now.getFullYear(), now.getMonth() + ahead + 1, 0).getDate();
+          return new Date(now.getFullYear(), now.getMonth() + ahead, Math.min(monthDay, last));
+        };
+        var clock = ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2);
+        day = inMonth(0);
+        if (day < start || (day.getTime() === start.getTime() && at <= clock)) day = inMonth(1);
+      }
+      if (day) {
         var left = Math.round((day - start) / 86400000);
         var when = left <= 0 ? "today / 就是今天" : (left === 1 ? "tomorrow / 就是明天" : "in " + left + " days / 还有" + left + "天");
-        second = "📅 " + value("when_date") + " " + (value("when_time") || "09:00") + " — " + when;
+        var iso = day.getFullYear() + "-" + ("0" + (day.getMonth() + 1)).slice(-2) + "-" + ("0" + day.getDate()).slice(-2);
+        second = "📅 " + iso + " " + at + " — " + when;
       }
       document.getElementById("pv-second").textContent = second;
       var target = picked("target"), where = target ? target.dataset.label : "Telegram → me";

@@ -12,7 +12,7 @@ from bot.formatting import (
     fmt_field, format_monthly_summary, date_label
 )
 from bot.guide import GUIDE_MENU_TEXT, GUIDE_TOPICS, guide_menu_keyboard, back_to_menu_keyboard
-from bot.reminders import propose_once, propose_weekly, recipient_for
+from bot.reminders import propose_monthly, propose_once, propose_weekly, recipient_for
 from config import ADMIN_TELEGRAM_ID
 from core import expense_store as store
 from core import llm, settings
@@ -61,7 +61,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # ── REMINDER ──
     # WhatsApp only when the AI says so explicitly, or names SOMEONE to remind (Telegram cannot reach them). The AI gives a
     # NAME as the user wrote it; only a saved contact is accepted (never a number), and the preview shows who gets it.
-    if intent in ("reminder", "recurring_reminder"):
+    if intent in ("reminder", "recurring_reminder", "monthly_reminder"):
         who = str(parsed.get("reminder_recipient") or "").strip()
         channel = "whatsapp" if who or str(parsed.get("reminder_channel") or "").strip().lower() == "whatsapp" else "telegram"
         recipient = None
@@ -83,6 +83,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await propose_weekly(
             update.message, telegram_id, parsed.get("reminder_description"),
             parsed.get("reminder_weekdays"), parsed.get("reminder_time"), channel=channel, recipient=recipient
+        )
+        return
+
+    # ── MONTHLY REMINDER ──
+    if intent == "monthly_reminder":
+        await propose_monthly(
+            update.message, telegram_id, parsed.get("reminder_description"), parsed.get("reminder_month_day"),
+            parsed.get("reminder_time"), parsed.get("reminder_lead_days"), channel=channel, recipient=recipient
         )
         return
 

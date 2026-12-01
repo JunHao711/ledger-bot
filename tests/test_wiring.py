@@ -15,6 +15,7 @@ EXPECTED_COMMANDS = [
     "start", "users", "approve", "reject", "guide", "status", "addrecurring", "listrecurring",
     "delrecurring", "setrecurringtime", "model", "undo", "remind", "listreminders", "reminders", "delreminder",
     "addweekly", "listweekly", "delweekly", "linkwhatsapp", "remindwa", "addweeklywa",
+    "addmonthly", "addmonthlywa",
     "addcontact", "contacts", "delcontact", "groups", "addgroup", "weblogin", "weblogout",
 ]
 

@@ -1,4 +1,4 @@
-"""Reminders in Telegram: /remind, /addweekly, /listreminders, /delreminder (+ /listweekly, /delweekly), the
+"""Reminders in Telegram: /remind, /addweekly, /addmonthly, /listreminders, /delreminder (+ /listweekly, /delweekly), the
 Save / Cancel confirmation, and the one-minute tick that sends what is due.
 
 This file only talks to the user. The rules (what is valid, when a reminder fires, retrying) live in core/reminders,
@@ -49,6 +49,21 @@ WEEKLY_USAGE_WA = ("Usage: /addweeklywa [who] <HH:MM> <days> <description>\n"
                    "who = a saved contact or group name, or a number WITHOUT spaces. No name = yourself (/addcontact me ...).\n"
                    "Example: /addweeklywa Mom 09:30 mon take medicine\n"
                    "用法：/addweeklywa [发给谁] <时间> <星期> <内容>；不写发给谁 = 发给自己")
+_MONTHLY_ARGS = ("<day> [HH:MM] [before=days] <description>\n"
+                 "day = 1-31 (a month without that day uses its last day)\n"
+                 "before = how many days earlier, 0 = the day itself, no spaces; without it: only on the day\n")
+MONTHLY_USAGE = (f"Usage: /addmonthly {_MONTHLY_ARGS}"
+                 "Example: /addmonthly 5 09:00 before=7,3,1,0 pay rent\n"
+                 "用法：/addmonthly <几号> [时间] [before=提前天数] <内容>；0 = 当天；不写 before 就只在当天提醒")
+MONTHLY_USAGE_WA = (f"Usage: /addmonthlywa [who] {_MONTHLY_ARGS}"
+                    "who = a saved contact or group name, or a number WITHOUT spaces. No name = yourself.\n"
+                    "Example: /addmonthlywa Mom 15 09:00 before=3,0 pay insurance\n"
+                    "用法：/addmonthlywa [发给谁] <几号> [时间] [before=提前天数] <内容>")
+DAY_RE = re.compile(r"^(\d{1,2})(?:号|日|st|nd|rd|th)?$", re.IGNORECASE)
+BEFORE_RE = re.compile(r"^(?:before|提前)[=:：](.*)$", re.IGNORECASE)
+BAD_MONTH_DAY = "⚠️ The day of the month must be 1 to 31.\n几号请填 1 到 31。"
+BAD_MONTHLY_LEADS = (f"⚠️ Days before must be whole numbers from 0 to {service.MAX_MONTHLY_LEAD}, e.g. before=14,3,0\n"
+                     f"提前天数请填 0 到 {service.MAX_MONTHLY_LEAD} 的整数，例如 before=14,3,0")
 BAD_DATE = "⚠️ Invalid date. Use YYYY-MM-DD.\n日期格式错误，请用 YYYY-MM-DD。"
 BAD_TIME = "⚠️ Invalid time. Use HH:MM, e.g. 09:30\n时间格式错误，请用 HH:MM，例如 09:30"
 BAD_LEADS = "⚠️ Invalid advance days. Use whole numbers like 3 and 1.\n提前天数格式错误，请用整数，例如 3 和 1。"
@@ -77,9 +92,9 @@ def _first_text(fire) -> str:
     return fire.at.astimezone(MYT).strftime("%Y-%m-%d %H:%M (%a)")
 
 
-def _lead_label(leads) -> str:
+def _lead_label(leads, kind: str = "once") -> str:
     if list(leads) == [0]:
-        return "only at that time / 只在那个时间提醒一次"
+        return "on the day only / 只在当天" if kind == "monthly" else "only at that time / 只在那个时间提醒一次"
     days = sorted(leads, reverse=True)
     en = ", ".join("the same day" if d == 0 else f"{d} day{'s' if d != 1 else ''} before" for d in days)
     zh = "、".join("当天" if d == 0 else f"提前{d}天" for d in days)
@@ -104,6 +119,8 @@ def _describe(rule: dict) -> str:
     extra = "" if leads == [0] else f" ({_lead_label(leads)})"
     if rule["kind"] == "once":
         return f"📅 {rule['once_date'].isoformat()} {hhmm}{mark}{extra}"
+    if rule["kind"] == "monthly":
+        return f"🗓️ 每月{rule['month_day']}号 / monthly day {rule['month_day']} {hhmm}{mark}{extra}"
     if rule["kind"] == "weekly":
         return f"🔁 {', '.join(WEEKDAY_NAMES_EN[d] for d in rule['weekdays'])} {hhmm}{mark}"
     return f"🌕 农历{'、'.join(lunar_name(n) for n in rule['lunar_days'])} {hhmm}{extra}"
@@ -119,6 +136,12 @@ def _preview_text(p: dict, question: bool = True) -> str:
     if p["kind"] == "once":
         lines += [f"📅 {p['once_date'].isoformat()} {hhmm} ({p['once_date'].strftime('%A')})",
                   f"🔔 {_lead_label(p['lead_days'])}"]
+    elif p["kind"] == "monthly":
+        day = p["month_day"]
+        lines += [f"🗓️ Every month on day {day} at {hhmm} MYT", f"   每月 {day} 号 {hhmm}（大马时间）"]
+        if day > 28:
+            lines.append("ℹ️ A month without this day uses its last day. / 没有这一天的月份改在最后一天。")
+        lines.append(f"🔔 {_lead_label(p['lead_days'], 'monthly')}")
     else:
         lines += [f"🔁 Every {_days_en(p['weekdays'])} at {hhmm} MYT",
                   f"   每星期{_days_zh(p['weekdays'])} {hhmm}（大马时间）"]
@@ -190,6 +213,37 @@ def _weekly_pending(telegram_id, description, weekdays, time_str, channel="teleg
             "lead_days": [0], "first": next_fire(rule, _now()), "channel": channel, **to}, None
 
 
+def _monthly_pending(telegram_id, description, month_day, time_str, lead_days, channel="telegram", recipient=None):
+    """Returns (pending, None) or (None, error_text)."""
+    if channel == "whatsapp" and recipient is None:
+        return None, NO_ME
+    if not description or not str(description).strip() or month_day is None:
+        return None, MONTHLY_USAGE
+    try:
+        day = int(month_day)
+        if not 1 <= day <= 31:
+            raise ValueError
+    except (ValueError, TypeError):
+        return None, BAD_MONTH_DAY
+    t = DEFAULT_TIME if not time_str else _parse_time(time_str)
+    if t is None:
+        return None, BAD_TIME
+    try:
+        leads = sorted({int(d) for d in (lead_days or [0])})
+        if leads[0] < 0 or leads[-1] > service.MAX_MONTHLY_LEAD:
+            raise ValueError
+    except (ValueError, TypeError):
+        return None, BAD_MONTHLY_LEADS
+    message = str(description).strip()
+    to = _to(telegram_id, channel, recipient)
+    if service.monthly_exists(telegram_id, message, day, channel, to["recipient"]):
+        return None, (f"⚠️ A monthly reminder for '{message}' on day {day} already exists. Delete it first with /delreminder.\n"
+                      f"{day} 号已经有同名的每月提醒 '{message}'，请先用 /delreminder 删除。")
+    rule = {"kind": "monthly", "month_day": day, "time_of_day": t, "lead_days": leads}
+    return {"kind": "monthly", "telegram_id": telegram_id, "message": message, "month_day": day, "time_of_day": t,
+            "lead_days": leads, "first": next_fire(rule, _now()), "channel": channel, **to}, None
+
+
 def remember_pending(pending: dict) -> str:
     """Keep a preview / confirmation until the user presses a button (also used by /reject in bot/admin.py). Returns the token put on the buttons."""
     now = time_module.time()
@@ -239,6 +293,16 @@ async def propose_weekly(message, telegram_id, description, weekdays, time_str, 
         await _send_preview(message, pending)
 
 
+async def propose_monthly(message, telegram_id, description, month_day, time_str=None, lead_days=None,
+                          channel="telegram", recipient=None):
+    """Used by the natural-language path ("每个月5号提醒我交房租") and by /addmonthly and /addmonthlywa."""
+    pending, error = _monthly_pending(telegram_id, description, month_day, time_str, lead_days, channel, recipient)
+    if error:
+        await message.reply_text(error)
+    else:
+        await _send_preview(message, pending)
+
+
 async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """The Save / Cancel buttons of a reminder preview."""
     query = update.callback_query
@@ -269,6 +333,10 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
             service.add_once(pending["telegram_id"], pending["message"], pending["once_date"],
                              pending["time_of_day"], pending["lead_days"], channel=pending.get("channel", "telegram"),
                              recipient=pending.get("recipient"), recipient_label=pending.get("recipient_label"))
+        elif pending["kind"] == "monthly":
+            service.add_monthly(pending["telegram_id"], pending["message"], pending["month_day"],
+                                pending["time_of_day"], pending["lead_days"], channel=pending.get("channel", "telegram"),
+                                recipient=pending.get("recipient"), recipient_label=pending.get("recipient_label"))
         else:
             service.add_weekly(pending["telegram_id"], pending["message"], pending["weekdays"],
                                pending["time_of_day"], channel=pending.get("channel", "telegram"),
@@ -351,6 +419,62 @@ async def add_weekly(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def add_weekly_wa(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Same as /addweekly, but the reminder arrives on WhatsApp."""
     await _add_weekly(update, context, "whatsapp")
+
+
+async def _add_monthly(update: Update, context: ContextTypes.DEFAULT_TYPE, channel: str):
+    telegram_id = update.effective_user.id
+    usage = MONTHLY_USAGE if channel == "telegram" else MONTHLY_USAGE_WA
+    args = list(context.args)
+    who = None
+    if channel == "whatsapp" and args and not DAY_RE.match(args[0]):
+        who, args = args[0], args[1:]                 # /addmonthlywa Mom 15 ...  (no name = the contact "me")
+    day = DAY_RE.match(args[0]) if args else None
+    if not day or len(args) < 2:
+        await update.message.reply_text(usage)
+        return
+    words, time_str, leads = args[1:], None, None
+    if TIME_GLUED_RE.match(words[0]):
+        await update.message.reply_text(NEEDS_SPACE)
+        return
+    while words:                                      # the time and before=... are both optional, in either order
+        before = BEFORE_RE.match(words[0])
+        if time_str is None and TIME_RE.match(words[0]):
+            time_str = words[0]
+        elif leads is None and before:
+            try:
+                if before.group(1).endswith((",", "，", "、")):          # "before=7, 3" was split by the space
+                    raise ValueError
+                leads = service.parse_leads(before.group(1), service.MAX_MONTHLY_LEAD)
+                if not leads:
+                    raise ValueError
+            except ValueError:
+                await update.message.reply_text(BAD_MONTHLY_LEADS)
+                return
+        else:
+            break
+        words = words[1:]
+    if not words:
+        await update.message.reply_text(usage)
+        return
+    recipient = None
+    if channel == "whatsapp":
+        recipient, error = await recipient_for(telegram_id, who)
+        if error:
+            await update.message.reply_text(error)
+            return
+    await propose_monthly(update.message, telegram_id, " ".join(words), int(day.group(1)), time_str, leads,
+                          channel=channel, recipient=recipient)
+
+
+@approved_only
+async def add_monthly(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _add_monthly(update, context, "telegram")
+
+
+@approved_only
+async def add_monthly_wa(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Same as /addmonthly, but the reminder arrives on WhatsApp."""
+    await _add_monthly(update, context, "whatsapp")
 
 
 def _numbered(telegram_id: int, kind: str = None) -> list:
