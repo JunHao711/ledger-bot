@@ -30,7 +30,7 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - name: Create the test settings (placeholder values: the tests use a fake Telegram and a local database)
+      - name: Create the test settings (placeholder values, the tests use a fake Telegram and a local database)
         run: |
           {
             echo "TELEGRAM_BOT_TOKEN=000000:ci-placeholder"
