@@ -1,62 +1,130 @@
-# Expense Bot
+# Ledger Bot
 
-Telegram bot：用自然语言记账（LLM 解析）、查询、提醒。账目、设定和提醒都存在 Postgres。
+[![Tests](https://github.com/JunHao711/ledger-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/JunHao711/ledger-bot/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/python-3.12-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-## 文件结构
+A Telegram bot with a web dashboard that logs your daily expenses from plain sentences and sends you reminders on Telegram or WhatsApp.
+
+## Features
+
+- **Log expenses by chatting.** Send `lunch nasi lemak 8, dinner mamak 15` (or in Chinese). An AI model turns the sentence into amounts, the bot shows a preview, and you press Save. `/undo` reverses the last save.
+- **Daily and monthly summaries.** Each day gets a Low / Medium / High status from its total in RM, and each month is compared with the last one.
+- **Recurring expenses.** Monthly bills such as subscriptions are logged automatically.
+- **Reminders that do not get lost.** One-off, weekly, monthly (a fixed day of the month) and Chinese lunar-calendar days, with "days before" alerts. Create them with a command, a plain sentence, or the website. Failed sends are retried, and reminders missed during downtime are sent when the bot comes back.
+- **WhatsApp reminders.** Send to a contact or a group through a self-hosted [WAHA](https://waha.devlike.pro/) gateway (admin only).
+- **Website.** Sign in with a one-time link from the bot. Charts, day-by-day editing, reminders, contacts, WhatsApp connection by QR code, CSV import and export, and an admin page. English and Chinese.
+
+## Tech stack
+
+| Area | Tools |
+|---|---|
+| Language | Python 3.12 |
+| Bot | python-telegram-bot (with its job queue) |
+| AI | OpenRouter API through the OpenAI SDK |
+| Database | PostgreSQL 18, plain SQL migrations |
+| Website | FastAPI, Jinja2, HTMX, Tailwind CSS, Chart.js |
+| WhatsApp | WAHA (self-hosted) |
+| Run and deploy | Docker Compose, Tailscale for private access |
+| Tests and CI | unittest (400+ tests, real PostgreSQL), GitHub Actions |
+
+## How it works
+
+```mermaid
+flowchart LR
+    You([You]) -- "lunch 8" --> TG[Telegram]
+    TG --> Bot["Bot<br/>python-telegram-bot"]
+    Bot -- "read the sentence" --> LLM["AI model<br/>OpenRouter"]
+    Bot --> Core["core/<br/>business logic"]
+    Web["Website<br/>FastAPI + HTMX"] --> Core
+    Core --> DB[("PostgreSQL")]
+    Engine["Reminder engine<br/>runs every minute"] --> DB
+    Engine -- "send" --> TG
+    Engine -- "send" --> WA["WAHA gateway<br/>WhatsApp"]
+```
+
+The website never calls the bot directly. Both use the same functions in `core/` and the same database, so a rule (for example "a reminder in the past is refused") is written once.
+
+More detailed flow diagrams:
+[record an expense](docs/flows/1-record-expense.png) ·
+[website sign-in](docs/flows/2-website-login.png) ·
+[reminder delivery](docs/flows/3-reminder-delivery.png) ·
+[WhatsApp health check](docs/flows/4-whatsapp-health-check.png) ·
+[backups](docs/flows/5-backup.png)
+
+## Project structure
 
 ```
-main.py                启动入口：登记指令、排定时任务（只有这个文件被 `python main.py` 直接执行）
-config.py              读取设定（.env 或 .env.test）
-
-bot/                   所有"和 Telegram 打交道"的代码：指令、按钮、定时任务
-  common.py            共用的东西：门卫 @approved_only / @admin_only、session、统计、logging
-  admin.py             /start /users /approve /reject /model /status
-  expenses.py          记账聊天、按钮（保存/删除/冲突）、/undo
-  reminders.py         /remind /addweekly 等 + 每天 9am 的提醒任务
-  recurring.py         每月订阅自动记账
-  guide.py             /guide 说明
-  formatting.py        回复文字的排版
-
-core/                  数据和逻辑，完全不知道 Telegram 的存在
-  database.py          连接 Postgres、建表
-  users.py             用户与审批
-  recurring.py         订阅项目（数据）
-  reminders/           新提醒引擎：schedule.py（算时间）· service.py（增删查，Telegram 和将来的网站共用）· engine.py（每分钟检查、发送、重试）
-  expense_store.py     账目：每人每天一行（expenses 表），保存/查询/删除/撤销/月汇总。bot 只通过它读写账目
-  llm.py               OpenRouter（把一句话解析成账目）
-
-migrations/            数据库升级文件（001_baseline、002 新提醒表、003 搬旧数据），bot 启动时自动执行
-tests/                 自动测试（见下）
-docker-compose.test.yml  本机测试用的 Postgres（5433 端口）+ Adminer 网页（8081 端口）
-
-Dockerfile             把 bot 打包成镜像（服务器用）
-docker-compose.prod.yml  服务器上的完整组合：Postgres + bot，不对外开放任何端口
-.env.prod.example      服务器设定范本（复制成 .env.prod 填写，不会被提交）
-scripts/               backup.sh 每日备份 · restore_drill.sh 还原演练
-DEPLOY.md              部署到 Tencent 的完整步骤（照着做）
+bot/          Telegram handlers: commands, buttons, scheduled jobs
+core/         Business logic with no Telegram code: expenses, reminder engine, users, WhatsApp, AI
+web/          The website: FastAPI routes, Jinja templates, static files
+migrations/   Numbered SQL files, applied automatically when the bot starts
+tests/        Unit tests (real PostgreSQL, fake Telegram and WhatsApp)
+scripts/      Database backup and restore check
+docs/         Deployment guide and flow diagrams
 ```
 
-## 部署
-见 `DEPLOY.md`。
+## Setup (development)
 
-## 本机测试（永远用测试 bot + 本机测试库）
+You need Python 3.12, Docker, a **test** Telegram bot token from [@BotFather](https://t.me/BotFather), an [OpenRouter](https://openrouter.ai/) API key, and your numeric Telegram ID.
 
-1. `docker compose -f docker-compose.test.yml up -d`
-2. 复制 `.env.test.example` 为 `.env.test`，填入**测试 bot** 的 token 等（这个文件不会被提交到 git）
-3. PowerShell：
-   ```
-   $env:ENV_FILE = ".env.test"
-   .\.venv\Scripts\python.exe main.py
-   ```
-   没设 `ENV_FILE` 就会读 `.env`（可能是正式 bot 的 token！），会把正式 bot 踢下线。
-   测试模式下，数据库不是本机的话程序会拒绝启动。
+```bash
+python -m venv .venv
+source .venv/bin/activate              # Windows: .venv\Scripts\activate
+pip install -r requirements.txt -r requirements-dev.txt
 
-## 跑测试（在项目根目录）
-
+docker compose -f docker-compose.test.yml up -d db    # a local test database on port 5433
+cp .env.test.example .env.test                        # then fill in the values below
 ```
-$env:PYTHONUTF8 = "1"
-.\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v
-```
-不需要额外安装任何东西。测试用的是假的 Telegram，数据库只连本机测试库。
 
-从旧的 Google Sheet / Excel 导入历史账目：`scripts/import_xlsx.py`（用法见文件开头的说明和 DEPLOY.md 的阶段 7.4）。
+| Variable in `.env.test` | Value |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | The token of a **test** bot (never your real bot: two programs cannot share one token) |
+| `OPENROUTER_API_KEY` | Your OpenRouter key |
+| `ADMIN_TELEGRAM_ID` | Your numeric Telegram ID |
+| `DATABASE_URL` | Already points to the test database. Test mode refuses any database that is not on your own computer |
+
+**Run the bot**
+
+```bash
+ENV_FILE=.env.test python main.py      # PowerShell: $env:ENV_FILE=".env.test"; python main.py
+```
+
+Send `/start` to your test bot. Without `ENV_FILE` the program reads `.env`, which is meant for production.
+
+**Run the website** (in a second terminal, same settings)
+
+```bash
+ENV_FILE=.env.test python -m uvicorn web.app:app --port 8000
+```
+
+To sign in on `http://localhost:8000`, add `WEB_BASE_URL=http://localhost:8000` and `WEB_COOKIE_SECURE=0` to `.env.test`, restart the bot, then send `/weblogin` to it. Changing the website's styles needs the [Tailwind standalone CLI](https://github.com/tailwindlabs/tailwindcss/releases) (v3) in `tools/`; the rebuild command is at the top of `tailwind.config.js`.
+
+**Run the tests**
+
+```bash
+python -m unittest discover -s tests -t .
+```
+
+The tests need the test database from above. They use a fake Telegram and a fake WhatsApp gateway, so any numbers work for the bot token and the Telegram ID. On Windows set `PYTHONUTF8=1` first.
+
+## Everyday use
+
+| You send | What happens |
+|---|---|
+| `lunch nasi lemak 8, dinner mamak 15` | Logs both meals after you press Save |
+| `how much did I spend today?` | Answers from your records |
+| `/remind 2026-12-20 renew insurance` | Previews a one-off reminder |
+| `/addweekly 09:00 mon team meeting` | Repeats every Monday |
+| `/addmonthly 5 09:00 before=3,0 pay rent` | Every month on the 5th, 3 days before and on the day |
+| `/addrecurring gym 108 1` | Logs 108 for "gym" on the 1st of every month |
+| `/weblogin` | Sends a one-time link to the website |
+| `/guide` | Shows the full guide |
+
+## Deployment
+
+The production setup (Docker Compose, backups, the website over Tailscale, optional WhatsApp) is in [docs/deployment.md](docs/deployment.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
