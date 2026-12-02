@@ -266,7 +266,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await asyncio.to_thread(store.delete_field, telegram_id, target_date, field)
                     await query.edit_message_text(f"🗑️ *Deleted {fmt_field(field)} for {day_label}.*", parse_mode="Markdown")
             except Exception as e:
-                print(f"Background delete error: {e}")
+                logger.error(f"Delete failed for user {telegram_id}: {e}", exc_info=True)
                 await context.bot.send_message(
                     chat_id=telegram_id,
                     text="⚠️ *Delete failed* — please try again.",
@@ -358,7 +358,6 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await query.edit_message_text(text, parse_mode="Markdown")
             except Exception as e:
                 logger.error(f"Save failed for user {telegram_id}: {e}", exc_info=True)
-                print(f"Background save error: {e}")
                 await context.bot.send_message(
                     chat_id=telegram_id,
                     text=(

@@ -32,6 +32,8 @@ logging.basicConfig(
         logging.StreamHandler()
     ]
 )
+# Third-party libraries stay at ERROR (their INFO lines can contain the bot token in the URL); our own core/ code reports warnings too.
+logging.getLogger("core").setLevel(logging.WARNING)
 
 # ── Stats tracking ────────────────────────────────────────────────────────────
 bot_start_time = llm.myt_now()

@@ -4,9 +4,12 @@ from core import settings
 from config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL, LLM_MODEL
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import os
 import re
 import time
+
+logger = logging.getLogger(__name__)
 
 # The model in use: the database setting (changed with /model or on the website) wins; .env / config.py is the fallback.
 LLM_MODEL = os.getenv("LLM_MODEL", LLM_MODEL)
@@ -48,7 +51,7 @@ def _chat(**kwargs):
         except _TRANSIENT as e:
             if attempt == len(RETRY_DELAYS):
                 raise LLMUnavailable(str(e)) from e
-            print(f"LLM busy ({type(e).__name__}), retrying in {RETRY_DELAYS[attempt]}s")
+            logger.warning("LLM busy (%s), retrying in %ss", type(e).__name__, RETRY_DELAYS[attempt])
             time.sleep(RETRY_DELAYS[attempt])
         except openai.OpenAIError as e:
             raise LLMUnavailable(str(e)) from e
@@ -343,9 +346,9 @@ def _fix_remarks_amounts(remarks: str, other) -> str:
         if remainder > 0:
             items[items.index(untagged[0])] = f"{untagged[0]}({remainder})"
         else:
-            print(f"Remarks fixup: can't infer amount for '{untagged[0]}' (remainder={remainder})")
+            logger.info("Remarks fixup: can't infer amount for '%s' (remainder=%s)", untagged[0], remainder)
     else:
-        print(f"Remarks fixup: multiple untagged items, can't disambiguate: {untagged}")
+        logger.info("Remarks fixup: multiple untagged items, can't disambiguate: %s", untagged)
 
     return ", ".join(items)
 
@@ -371,7 +374,7 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
             }
 
         raw = response.choices[0].message.content.strip()
-        print(f"LLM: {raw}")
+        logger.debug("LLM raw answer: %s", raw)
 
         # Strip markdown fences
         if "```" in raw:
@@ -418,7 +421,7 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
     except LLMUnavailable:
         raise                       # the caller tells the user the AI service is busy
     except Exception as e:          # the AI answered but not in a usable form
-        print(f"LLM error: {e}")
+        logger.error("LLM error: %s", e)
         return None, None
 
 
@@ -469,5 +472,5 @@ Data:
         )
         return response.choices[0].message.content.strip()
     except Exception as e:
-        print(f"Financial insight LLM error: {e}")
+        logger.error("Financial insight LLM error: %s", e)
         return None

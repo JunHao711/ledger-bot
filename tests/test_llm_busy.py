@@ -48,6 +48,14 @@ class Retries(unittest.TestCase):
         self.assertEqual(self.create.call_count, 3)
         self.assertEqual(self.sleeps, [1, 3])                                  # short pauses, not a long hang
 
+    def test_a_retry_is_logged_as_a_warning_and_the_raw_answer_is_not(self):
+        self.use(error(openai.RateLimitError, 429), answer(CHAT))
+        with self.assertLogs("core.llm", "WARNING") as logs:
+            llm.parse_expense("hi")
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("retrying", logs.output[0])
+        self.assertNotIn("hello", logs.output[0])                              # the AI answer is logged at DEBUG only
+
     def test_it_gives_up_after_three_attempts_and_says_the_service_is_unavailable(self):
         self.use(*[error(openai.RateLimitError, 429)] * 3)
         with self.assertRaises(llm.LLMUnavailable):
