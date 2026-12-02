@@ -1,13 +1,13 @@
-# Production stack for the Tencent server: Postgres + the bot + WhatsApp gateway + the website. Nothing is published to the
+# Production stack: Postgres + the bot + WhatsApp gateway + the website. Nothing is published to the
 # internet: the database and the gateway have no "ports:", and the website listens on 127.0.0.1 only (Tailscale carries it).
 #
 # Always run it like this (the --env-file is what fills in ${POSTGRES_PASSWORD} below):
 #   docker compose --env-file .env.prod -f docker-compose.prod.yml <up -d | ps | logs -f bot | stop bot | ...>
-name: expense_prod   # keeps it separate from docker-compose.test.yml and from n8n
+name: expense_prod   # keeps it separate from docker-compose.test.yml and from anything else on the same server
 
 services:
   db:
-    # PG_VERSION should match the major version of the Heroku database you restore from (see DEPLOY.md).
+    # PG_VERSION should match the major version of any database dump you restore from (see docs/deployment.md).
     image: postgres:${PG_VERSION:-18}-alpine
     restart: unless-stopped
     environment:
@@ -17,7 +17,7 @@ services:
     volumes:
       # Mounted one level up: PostgreSQL 18+ images require it (older versions work with it too).
       - pgdata:/var/lib/postgresql
-    mem_limit: 384m          # n8n lives on the same server: a runaway container must not eat everything
+    mem_limit: 384m          # the server is shared with other services: a runaway container must not eat everything
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U expense -d expense"]
       interval: 10s
@@ -39,7 +39,7 @@ services:
     environment:
       # "environment" beats "env_file", so this always points at the db container above.
       DATABASE_URL: postgresql://expense:${POSTGRES_PASSWORD}@db:5432/expense
-      DB_SSLMODE: disable    # same-machine container: no SSL (Heroku's managed database needs it, this one does not)
+      DB_SSLMODE: disable    # same-machine container: no SSL (a managed cloud database would need it, this one does not)
       WAHA_URL: http://waha:3000   # WhatsApp gateway below; the bot must keep working (Telegram) even when it is down
     volumes:
       - ./logs:/app/logs
@@ -47,7 +47,7 @@ services:
     logging: *logging
 
   # The website. Published ONLY on this machine's loopback (127.0.0.1:8000), never on the internet: Tailscale ("tailscale serve")
-  # carries it to your devices over HTTPS (see DEPLOY.md). Same image as the bot, different command. No access log on purpose:
+  # carries it to your devices over HTTPS (see docs/deployment.md). Same image as the bot, different command. No access log on purpose:
   # the one-time login link is part of the address and must not end up in the logs.
   web:
     build: .

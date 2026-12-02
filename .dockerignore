@@ -8,7 +8,6 @@ backups
 secrets
 .env
 .env.*
-service_account.json
 tests
 *.md
 docker-compose*.yml

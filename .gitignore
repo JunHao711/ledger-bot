@@ -1,28 +1,27 @@
+# Secrets and local settings (only the *.example files are kept)
 .env
-.env.test
-service_account.json
-venv/
-.venv/
-logs/
+.env.*
+!.env.*.example
+secrets/
+
+# Python
 __pycache__/
 *.pyc
-sa_temp.txt
-# personal data from the old JSON storage (already migrated to Postgres)
-users.json
-reminders.json
-recurring.json
-weekly_reminders.json
-.env.prod
-secrets/
+.venv/
+venv/
+
+# Runtime data
+logs/
 backups/
-*.tar
+
+# Database dumps and archives (the migrations are the only .sql files kept)
 *.sql
 !migrations/*.sql
+*.tar
 
-# personal money data: never commit exports
+# Personal data exports
 *.xlsx
 *.csv
 
-# website design: the Tailwind program (40 MB, downloaded) and the static design previews are not part of the project
+# Tailwind standalone CLI (downloaded, see README)
 tools/
-design/
