@@ -361,8 +361,8 @@ def parse_expense(user_message: str) -> tuple[dict | None, dict | None]:
                 {"role": "system", "content": get_prompt()},
                 {"role": "user", "content": user_message}
             ],
-            max_tokens=400,
-            temperature=0
+            max_tokens=400, # max length 400
+            temperature=0 # less diversity
         )
 
         usage = None
