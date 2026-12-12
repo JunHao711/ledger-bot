@@ -77,9 +77,13 @@ GUIDE_TOPICS = {
         "• `今天花了多少？`\n"
         "• `yesterday summary`\n"
         "• `昨天的开销`\n"
-        "• `what did I spend last Monday?`\n\n"
+        "• `what did I spend last Monday?`\n"
+        "• `this month summary` / `这个月总结`\n"
+        "• `上个月花了多少`\n\n"
         "The bot will show a full breakdown with total.\n"
-        "机器人会显示完整明细和总额。"
+        "机器人会显示完整明细和总额。\n\n"
+        "A monthly summary also compares with last month and adds AI advice.\n"
+        "月度总结会跟上个月比较，并附上 AI 理财建议。"
     ),
     "guide_edit": (
         "✏️ *Editing Entries / 修改记录*\n\n"
@@ -94,7 +98,8 @@ GUIDE_TOPICS = {
         "如果检测到冲突，机器人会询问：\n"
         "♻️ Replace / 替换\n"
         "➕ Add on / 累加\n"
-        "⏭️ Keep old / 保留原值"
+        "⏭️ Keep old / 保留原值\n\n"
+        "`/undo` — reverse your last save / 撤销上一次保存"
     ),
     "guide_delete": (
         "🗑️ *Deleting Entries / 删除记录*\n\n"
@@ -109,6 +114,57 @@ GUIDE_TOPICS = {
         "The bot always confirms before deleting.\n"
         "机器人删除前一定会先确认。"
     ),
+    "guide_bills": (
+        "🔁 *Monthly Bills / 每月固定开销*\n\n"
+        "Logged automatically every month.\n"
+        "每个月自动记账。\n\n"
+        "• `/addrecurring gym 108 1` — name, amount, day (1-28)\n"
+        "  名字（一个词）、金额、几号\n"
+        "• `/listrecurring` — list / 查看\n"
+        "• `/delrecurring gym` — remove / 删除\n"
+        "• `/setrecurringtime 09:00` — logging time / 记账时间"
+    ),
+    "guide_remind": (
+        "⏰ *Reminders / 提醒*\n\n"
+        "*Just say it / 直接说:*\n"
+        "• `明天下午2点提醒我打电话给妈妈`\n"
+        "• `every weekday at 9am remind me to stretch`\n"
+        "• `每个月5号提醒我交房租`\n"
+        "• `2027年1月9号交保险，提前14天和3天提醒我`\n\n"
+        "*Or use commands / 或用指令:*\n"
+        "• `/remind 2026-12-20 09:30 pay rent` — once / 一次\n"
+        "• `/addweekly 09:00 mon team meeting` — weekly / 每周\n"
+        "• `/addmonthly 5 09:00 before=3,0 pay rent` — monthly / 每月\n"
+        "• `/reminders` — list / 查看\n"
+        "• `/delreminder 2` — delete by number / 按编号删除\n\n"
+        "Press Save on the preview, or nothing is saved.\n"
+        "预览后要按 Save 才会保存。\n\n"
+        "🌕 You get a reminder before lunar 初一 and 十五 automatically.\n"
+        "农历初一、十五会自动提醒。"
+    ),
+    "guide_wa": (
+        "📱 *WhatsApp Reminders / WhatsApp 提醒*\n"
+        "_Admin only / 仅管理员_\n\n"
+        "*1. Connect / 连接:* `/linkwhatsapp`\n\n"
+        "*2. Save people and groups / 保存联系人和群:*\n"
+        "• `/addcontact Mom +60123456789`\n"
+        "• `/contacts` · `/delcontact Mom`\n"
+        "• `/groups`, then `/addgroup 2 家人群`\n\n"
+        "*3. Remind / 设提醒:*\n"
+        "• `用WhatsApp提醒家人群，明天早上9点交报告`\n"
+        "• `/remindwa Mom 2026-12-20 09:30 happy birthday`\n"
+        "• `/addweeklywa Mom 09:30 mon take medicine`\n"
+        "• `/addmonthlywa Mom 15 09:00 before=3,0 pay insurance`\n\n"
+        "For days-before on a one-off date, say it as a sentence.\n"
+        "一次性提醒要提前几天，请用一句话说。"
+    ),
+    "guide_web": (
+        "🌐 *Website / 网站*\n\n"
+        "• `/weblogin` — one-time sign-in link / 一次性登录链接\n"
+        "• `/weblogout` — sign out everywhere / 退出所有登录\n\n"
+        "On the website: charts, edit any day, reminders, contacts, CSV import and export.\n"
+        "网站上可以看图表、改任何一天的账、管理提醒和联系人、导入导出 CSV。"
+    ),
 }
 
 
@@ -121,6 +177,10 @@ def guide_menu_keyboard():
         [InlineKeyboardButton("🔍 Querying / 查询", callback_data="guide_query")],
         [InlineKeyboardButton("✏️ Editing / 修改", callback_data="guide_edit")],
         [InlineKeyboardButton("🗑️ Deleting / 删除", callback_data="guide_delete")],
+        [InlineKeyboardButton("🔁 Monthly Bills / 固定开销", callback_data="guide_bills")],
+        [InlineKeyboardButton("⏰ Reminders / 提醒", callback_data="guide_remind")],
+        [InlineKeyboardButton("📱 WhatsApp", callback_data="guide_wa")],
+        [InlineKeyboardButton("🌐 Website / 网站", callback_data="guide_web")],
     ])
 
 

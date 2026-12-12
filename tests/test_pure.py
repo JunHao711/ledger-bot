@@ -133,3 +133,19 @@ class Formatting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuideTests(unittest.TestCase):
+    def test_every_button_has_a_topic_and_commands_exist(self):
+        import re
+        from bot.guide import GUIDE_TOPICS, guide_menu_keyboard
+        from main import COMMANDS
+        buttons = [row[0].callback_data for row in guide_menu_keyboard().inline_keyboard]
+        self.assertEqual(buttons, list(GUIDE_TOPICS))
+        known = {name for name, _ in COMMANDS}
+        for key, text in GUIDE_TOPICS.items():
+            self.assertLessEqual(set(re.findall(r"/([a-z]+)", text)), known, key)
+            # Telegram rejects the whole message when a Markdown mark is left open
+            outside = re.sub(r"`[^`]*`", "", text)
+            self.assertNotIn("`", outside, key)
+            self.assertEqual((outside.count("*") % 2, outside.count("_") % 2, outside.count("[")), (0, 0, 0), key)
