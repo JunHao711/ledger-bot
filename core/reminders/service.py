@@ -16,6 +16,7 @@ COLUMNS = ("id, telegram_id, kind, message, channel, recipient, recipient_label,
            "lunar_days, month_day, lead_days, enabled, next_fire_at, last_fired_at, finished_at, created_at")
 RECIPIENT = re.compile(r"[0-9]{8,15}|[0-9]+(-[0-9]+)?@g\.us")   # a number, or a WhatsApp group id
 MAX_MONTHLY_LEAD = 31        # days before a monthly reminder: more than a month ahead would overlap itself
+MAX_LUNAR_LEAD = 29          # the same for a lunar month
 
 DEFAULT_LUNAR_MESSAGE = "记得准备相关开销 🙏"
 
@@ -140,14 +141,23 @@ def add_monthly(telegram_id: int, message: str, month_day: int, time_of_day: tim
 
 
 def add_lunar(telegram_id: int, message: str, lunar_days, time_of_day: time, lead_days=(0,),
-              channel: str = "telegram", now: datetime = None, recipient: str = None, recipient_label: str = None) -> str:
+              channel: str = "telegram", now: datetime = None, recipient: str = None, recipient_label: str = None,
+              prefix: str = None) -> str:
     """On these lunar days (e.g. 1 and 15) at this time; lead_days = days before to remind as well."""
     days = sorted({int(d) for d in lunar_days})
     if not days or days[0] < 1 or days[-1] > 30:
         raise ValueError("lunar_days must be numbers 1 to 30")
-    return _insert({"telegram_id": telegram_id, "kind": "lunar", "message": message.strip() or DEFAULT_LUNAR_MESSAGE,
-                    "channel": channel, "prefix": None, "recipient": recipient, "recipient_label": recipient_label,
-                    "time_of_day": time_of_day, "once_date": None, "weekdays": None, "lunar_days": days, "lead_days": _leads(lead_days)}, now or datetime.now(timezone.utc))
+    leads = _leads(lead_days)
+    if leads[-1] > MAX_LUNAR_LEAD:
+        raise ValueError(f"a lunar reminder can be at most {MAX_LUNAR_LEAD} days ahead")
+    message = message.strip() or DEFAULT_LUNAR_MESSAGE
+    wanted = recipient if channel == "whatsapp" else None
+    if any(r["kind"] == "lunar" and r["lunar_days"] == days and r["channel"] == channel and r["recipient"] == wanted
+           and r["message"].strip().lower() == message.lower() for r in list_for(telegram_id)):
+        raise ValueError(f"A lunar reminder for '{message}' on these days already exists.")
+    return _insert({"telegram_id": telegram_id, "kind": "lunar", "message": message,
+                    "channel": channel, "prefix": prefix, "recipient": recipient, "recipient_label": recipient_label,
+                    "time_of_day": time_of_day, "once_date": None, "weekdays": None, "lunar_days": days, "lead_days": leads}, now or datetime.now(timezone.utc))
 
 
 def ensure_default_lunar(telegram_id: int, now: datetime = None):

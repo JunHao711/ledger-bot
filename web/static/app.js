@@ -134,6 +134,13 @@
         var iso = day.getFullYear() + "-" + ("0" + (day.getMonth() + 1)).slice(-2) + "-" + ("0" + day.getDate()).slice(-2);
         second = "📅 " + iso + " " + at + " — " + when;
       }
+      if (form.dataset.kind === "lunar") {
+        // the browser has no lunar calendar: the real dates show in the list after saving
+        var names = Array.prototype.map.call(form.querySelectorAll('input[name="lunar"]:checked'), function (el) { return el.dataset.label; });
+        var head = mode === "none" ? "" : (mode === "custom" ? value("prefix_text").trim() : "🌕 提醒 / Reminder:");
+        document.getElementById("pv-first").textContent = (head ? head + " " : "") + "农历" + (names.join("、") || "…") + " (日期)";
+        second = message;
+      }
       document.getElementById("pv-second").textContent = second;
       var target = picked("target"), where = target ? target.dataset.label : "Telegram → me";
       if (target && target.value === "number") where = "WhatsApp → " + (value("number").trim() || "a number");

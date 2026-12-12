@@ -335,5 +335,41 @@ class Contacts(Base):
         self.assertIn("&lt;b&gt;x&lt;/b&gt;", page)
 
 
+class Lunar(Base):
+    GOOD = {"kind": "lunar", "message": "拜拜", "when_time": "09:00", "lunar": ["1", "15"], "lead": ["0"], "lead_custom": "2"}
+
+    def own(self):
+        return [r for r in service.list_for(ADMIN) if r["kind"] == "lunar" and r["message"] == "拜拜"]
+
+    def test_a_lunar_reminder_for_a_group_is_made_from_the_website(self):
+        contacts.add(ADMIN, "Family", GROUP, "group")
+        self.assertIn('name="lunar"', self.admin.get("/reminders/new?kind=lunar").text)
+        response = self.admin.post("/reminders/new", {**self.GOOD, "target": "wa:Family"})
+        self.assertEqual(response.status_code, 303)
+        [rule] = self.own()
+        self.assertEqual((rule["lunar_days"], rule["lead_days"], rule["channel"], rule["recipient"]),
+                         ([1, 15], [0, 2], "whatsapp", GROUP))
+
+    def test_mistakes_save_nothing(self):
+        for change, words in (({"lunar": ["99"]}, "at least one lunar day"), ({"lead_custom": "30"}, "0 to 29")):
+            response = self.admin.post("/reminders/new", {**self.GOOD, **change})
+            self.assertEqual(response.status_code, 400, change)
+            self.assertIn(words, response.text, change)
+        self.admin.post("/reminders/new", self.GOOD)
+        self.assertIn("already exists", self.admin.post("/reminders/new", self.GOOD).text)
+        self.assertEqual(len(self.own()), 1)
+
+    def test_two_lunar_days_due_at_the_same_moment_are_both_named(self):
+        from core.reminders.schedule import next_fire, render
+        rule = {"kind": "lunar", "lunar_days": [1, 3], "lead_days": [0, 2], "time_of_day": time(9, 0),
+                "message": "拜拜", "prefix": None}
+        fire = next_fire(rule, datetime(2026, 12, 12, tzinfo=MYT))
+        while not fire.also:
+            fire = next_fire(rule, fire.at)
+        text = render(rule, fire)
+        self.assertIn("农历初一", text)
+        self.assertIn("农历初三", text)
+
+
 if __name__ == "__main__":
     unittest.main()

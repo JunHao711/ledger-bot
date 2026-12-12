@@ -1,4 +1,4 @@
-"""Reminders: the list (with who gets each one), the forms to make one-off, weekly and monthly reminders, delete, and the latest
+"""Reminders: the list (with who gets each one), the forms to make one-off, weekly, monthly and lunar reminders, delete, and the latest
 sends. Everything is created through core.reminders.service, the same functions the Telegram commands use, so the rules
 (a time that has passed, the admin-only WhatsApp rule, duplicate weekly reminders) are the same on both doors."""
 import re
@@ -23,7 +23,7 @@ MESSAGES = {"created": ("ok", "Reminder saved.", "提醒已保存。"), "deleted
 FIRST_TIME = ("This was the first reminder to that number. Ask them to save the dedicated WhatsApp number and say hi to it, "
               "or WhatsApp may treat your message as spam. 这是第一次发给这个号码，请对方先存下专用号码并发一句 hi，否则可能被当成垃圾信息。")
 MAX_MESSAGE = 3000                     # several lines are fine: the layout you type is the layout that is sent
-KINDS = ("once", "weekly", "monthly")  # what the form can make
+KINDS = ("once", "weekly", "monthly", "lunar")  # what the form can make
 MAX_ONCE_LEAD = 365                    # custom "days before" of a one-off reminder
 
 
@@ -59,7 +59,8 @@ def _form(request, who: Who, kind: str, values: dict = None, error: str = None, 
     return render(request, "reminder_form.html", who, status_code=status_code, active="reminders", kind=kind,
                   values=values, error=error, people=people, days=list(enumerate(DAYS)), leads=LEADS,
                   today=datetime.now(MYT).date().isoformat(), checked_days=values.get("days") or [],
-                  checked_leads=values.get("lead", ["0"]), days_short="MTWTFSS")
+                  checked_leads=values.get("lead", ["0"]), days_short="MTWTFSS",
+                  lunar_choices=[(n, lunar_name(n)) for n in range(1, 31)], checked_lunar=values.get("lunar", ["1", "15"]))
 
 
 @router.get("/reminders/new")
@@ -89,7 +90,7 @@ def create(request: Request, kind: str = Form("once"), message: str = Form(""), 
            when_time: str = Form("09:00"), lead: List[str] = Form([]), days: List[str] = Form([]),
            channel: str = Form("telegram"), contact: str = Form(""), number: str = Form(""), target: str = Form(""),
            prefix_mode: str = Form("default"), prefix_text: str = Form(""), month_day: str = Form(""),
-           lead_custom: str = Form(""), who: Who = Depends(auth)):
+           lead_custom: str = Form(""), lunar: List[str] = Form([]), who: Who = Depends(auth)):
     kind = kind if kind in KINDS else "once"
     if target:                                      # the form's single "Send to" choice: telegram | wa:<name> ("wa:" = me) | number
         channel = "telegram" if target == "telegram" else "whatsapp"
@@ -97,7 +98,7 @@ def create(request: Request, kind: str = Form("once"), message: str = Form(""), 
         number = number if target == "number" else ""
     values = {"target": target, "message": message, "date": when_date, "time": when_time, "lead": lead, "days": days, "channel": channel,
               "contact": contact, "number": number, "prefix_mode": prefix_mode, "prefix_text": prefix_text,
-              "month_day": month_day, "lead_custom": lead_custom}
+              "month_day": month_day, "lead_custom": lead_custom, "lunar": lunar}
     try:
         text = (message or "").replace("\r\n", "\n").replace("\r", "\n").strip()      # keep every space, tab and line break
         if not text:
@@ -130,6 +131,11 @@ def create(request: Request, kind: str = Form("once"), message: str = Form(""), 
                 raise ValueError("Day of the month: 1 to 31. / 几号请填 1 到 31。")
             service.add_monthly(who.telegram_id, text, int(number_text), at,
                                 _leads(lead, lead_custom, service.MAX_MONTHLY_LEAD), **extra)
+        elif kind == "lunar":
+            chosen = sorted({int(x) for x in lunar if x in {str(n) for n in range(1, 31)}})
+            if not chosen:
+                raise ValueError("Choose at least one lunar day. / 请至少选一个农历日子。")
+            service.add_lunar(who.telegram_id, text, chosen, at, _leads(lead, lead_custom, service.MAX_LUNAR_LEAD), **extra)
         else:
             chosen = sorted({int(x) for x in days if x in {str(i) for i in range(7)}})
             if not chosen:

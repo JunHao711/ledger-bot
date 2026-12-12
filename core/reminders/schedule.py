@@ -22,7 +22,7 @@ _LUNAR_NAMES = [
 class Fire:
     at: datetime         # the moment to send (timezone-aware)
     event_date: date     # the day the reminder is about: the due date, the lunar day, or the day itself (weekly)
-    also: tuple = ()     # monthly only: further days this same message is about
+    also: tuple = ()     # monthly and lunar: further days this same message is about
 
     @property
     def days_left(self) -> int:
@@ -45,6 +45,17 @@ def month_date(year: int, month: int, day: int) -> date:
 
 def _at(day: date, t: time) -> datetime:
     return datetime.combine(day, t.replace(tzinfo=None), tzinfo=MYT)
+
+
+def _soonest(events, leads, t: time, after: datetime):
+    """The earliest "lead days before an event" after `after`. Two events can share that moment ("14 days before the
+    15th" is the 1st itself): one message then names both."""
+    later = [(at, event) for event in events for at in (_at(event - timedelta(days=lead), t) for lead in leads) if at > after]
+    if not later:
+        return None
+    at = min(moment for moment, _ in later)
+    first, *rest = sorted(event for moment, event in later if moment == at)
+    return Fire(at, first, tuple(rest))
 
 
 def next_fire(rule: dict, after: datetime):
@@ -73,26 +84,16 @@ def next_fire(rule: dict, after: datetime):
         return None
 
     if kind == "lunar":
-        best = None
-        for i in range(90):  # a lunar day comes round at least every ~60 days
-            event = start + timedelta(days=i)
-            if lunar_day(event) in rule["lunar_days"]:
-                for lead in leads:
-                    at = _at(event - timedelta(days=lead), t)
-                    if at > after and (best is None or at < best.at):
-                        best = Fire(at, event)
-        return best
+        # 180 days: lunar day 30 is missing from some months, and a lead can reach back another month
+        days = (start + timedelta(days=i) for i in range(180))
+        return _soonest([d for d in days if lunar_day(d) in rule["lunar_days"]], leads, t, after)
 
     if kind == "monthly":
-        later = []
+        events = []
         for ahead in range(4):  # lead days are at most 31, so the next message is about a day at most 3 months from now
             year, month = divmod(start.year * 12 + start.month - 1 + ahead, 12)
-            event = month_date(year, month + 1, rule["month_day"])
-            later += [(at, event) for at in (_at(event - timedelta(days=lead), t) for lead in leads) if at > after]
-        at = min(moment for moment, _ in later)
-        # "30 days before next month's day" can be the very same moment as "this month's day": one message names both
-        events = sorted(event for moment, event in later if moment == at)
-        return Fire(at, events[0], tuple(events[1:]))
+            events.append(month_date(year, month + 1, rule["month_day"]))
+        return _soonest(events, leads, t, after)
 
     raise ValueError(f"unknown reminder kind: {kind}")
 
@@ -123,7 +124,9 @@ def render(rule: dict, fire: Fire) -> str:
         sent_on = fire.at.astimezone(MYT).date()
         dates = [f"📅 {day.isoformat()} {hhmm} — {_when((day - sent_on).days)}" for day in (fire.event_date, *fire.also)]
         return "\n".join([_opening(rule, "⏰ 提醒 / Reminder:", rule["message"]), *dates])
-    n = lunar_day(fire.event_date)
-    icon = "🌕" if n == 15 else "🏮"
-    text = f"{icon} 提醒 / Reminder: 农历{lunar_name(n)} {_when(fire.days_left)} ({fire.event_date.isoformat()})"
-    return text + (f"\n{rule['message']}" if rule["message"] else "")
+    icon = "🌕" if lunar_day(fire.event_date) == 15 else "🏮"
+    sent_on = fire.at.astimezone(MYT).date()
+    lines = [f"农历{lunar_name(lunar_day(day))} {_when((day - sent_on).days)} ({day.isoformat()})"
+             for day in (fire.event_date, *fire.also)]
+    lines[0] = _opening(rule, f"{icon} 提醒 / Reminder:", lines[0])
+    return "\n".join(lines + ([rule["message"]] if rule["message"] else []))

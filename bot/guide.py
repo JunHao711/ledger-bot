@@ -140,7 +140,8 @@ GUIDE_TOPICS = {
         "Press Save on the preview, or nothing is saved.\n"
         "预览后要按 Save 才会保存。\n\n"
         "🌕 You get a reminder before lunar 初一 and 十五 automatically.\n"
-        "农历初一、十五会自动提醒。"
+        "农历初一、十五会自动提醒。\n"
+        "Make your own lunar reminders on the website. / 自己设农历提醒请用网站。"
     ),
     "guide_wa": (
         "📱 *WhatsApp Reminders / WhatsApp 提醒*\n"
